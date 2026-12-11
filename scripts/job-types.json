@@ -1,0 +1,10 @@
+{
+  "note": "Evidence shapes, read by scripts/check-run.mjs and the runner. Unknown types fall back to composed. Add a type here plus one eval fixture; no code edit.",
+  "feature":   { "phases": ["plan", "build", "verify", "review"], "evidence": "exit test + suite passes" },
+  "bug":       { "phases": ["plan", "build", "verify", "review"], "evidence": "cause at path:line, test red then green" },
+  "docs":      { "phases": ["build", "verify"], "evidence": "claims pass; links and commands run" },
+  "changelog": { "phases": ["build", "verify"], "evidence": "every entry maps to a commit or run id" },
+  "audit":     { "phases": ["build", "plan", "build", "verify"], "evidence": "ranked findings, triage record, re-audit" },
+  "refactor":  { "phases": ["plan", "build", "verify", "review"], "evidence": "behavior unchanged, suite passes" },
+  "composed":  { "phases": ["plan", "build", "verify", "review"], "evidence": "brief exit test, runner-run" }
+}
