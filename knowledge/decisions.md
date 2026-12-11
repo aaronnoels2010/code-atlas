@@ -150,6 +150,14 @@ Status: done on 2026-12-11. Owner request that day: "do react and angular now so
 - Reviews: spec ship-with-notes; quality BLOCK round 1 (quadratic template regex, deadline ignored for templates, imports edges ignoring the imported name) fixed in round 1; confirmation BLOCK round 2 (default imports never matched) fixed in round 2; second confirmation PASS (probes for all three default-export forms, non-component default gives no edge).
 - Open (accepted, out of scope): Angular routing, NgModules beyond standalone imports, template property/interpolation edges; React hooks semantics; `.js` JSX; the older frontend risks (heap exhaustion loses all frontend facts, no partial answer at host kill) stay open. Run record: `runs/20261211-react-angular-support/`.
 
+## MCP tool pack (run 20261211-mcp-tool-pack) - done
+
+Status: done on 2026-12-11. Owner instruction that day: "ok start now" (first item of the proposed resolution order). Level L1, local commit with this change. Evidence: build 0 warnings; `dotnet test CodeAtlas.slnx` 2,193 pass, 0 fail (Mcp 42); hand MCP calls on a web-js snapshot verify all four new tools. Server version `0.2.0`; snapshot IDs unaffected (no analyzer change).
+- Tools: the five query tools from before, plus `impact_analysis` (transitive BFS over `calls`, direction/depth/paging, visited cap 5,000 with `total: null` when capped), `get_dependencies` (transitive BFS over one named edge kind, default `depends_on`), `list_diagnostics` (code filter, deterministic order, paging), `diff_snapshots` (served snapshot as before vs a second snapshot directory; per-category counts plus one paged combined item list; `ignoreMoves` drops moved entries). List tools page with `limit` 1..200 (default 50) and `offset` 0..100000; results carry `count`, `total` (null when a probe or the traversal cap cut the result), `offset`, `truncated`.
+- Reviews: spec ship-with-notes (all exit tests pass); quality ship-with-notes with Medium M1 (capped traversal reported the capped count as `total`) — fixed in round 1 with a committed cap test (6,000 callers), the offset bound stated in tool text, and `SnapshotDiff.Compare` moved inside the diff try block; fresh confirmation PASS.
+- Accepted risks (recorded): `diff_snapshots` reloads and re-compares the full other snapshot per call (local stdio tool; watch at larger snapshot sizes); malformed numeric argument types fall back to defaults silently; `visited` counts hits excluding the start node; search `total` is known only on the last page.
+- Run record: `runs/20261211-mcp-tool-pack/`.
+
 ## Frontend analyzer `frontend-ts` (run 20261209-frontend-analyzer) - ended BLOCKED
 
 - Chosen by the user: Node plus the TypeScript compiler API (not tree-sitter, not a C# parser). Reason: real module resolution, types and `.vue` through `@vue/compiler-sfc`. Pinned: `typescript@5.9.3`, `@vue/compiler-sfc@3.5.47` (TypeScript 7 has no JS API). Candidate ADR-010; not approved.

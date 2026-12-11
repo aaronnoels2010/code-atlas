@@ -41,11 +41,12 @@ public class McpQueryServerTests
     }
 
     [Fact]
-    public async Task Tools_list_names_the_five_tools()
+    public async Task Tools_list_names_the_nine_tools()
     {
         var r = (await TestGraphs.Drive(TestGraphs.Write(TestGraphs.Small()), """{"jsonrpc":"2.0","id":2,"method":"tools/list"}"""))[0];
         var names = r.GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
-        Assert.Equal(["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees"], names);
+        Assert.Equal(["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees",
+            "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots"], names);
         Assert.All(r.GetProperty("result").GetProperty("tools").EnumerateArray(), t =>
         {
             Assert.False(string.IsNullOrWhiteSpace(t.GetProperty("description").GetString()));
@@ -87,11 +88,11 @@ public class McpQueryServerTests
     }
 
     [Fact]
-    public async Task Search_output_is_capped_at_50_and_flags_truncation()
+    public async Task Search_output_is_capped_at_200_and_flags_truncation()
     {
-        var r = (await TestGraphs.Drive(TestGraphs.Write(TestGraphs.Many(60)), TestGraphs.Call(2, "search_symbols", """{"text":"Item","limit":500}""")))[0];
+        var r = (await TestGraphs.Drive(TestGraphs.Write(TestGraphs.Many(250)), TestGraphs.Call(2, "search_symbols", """{"text":"Item","limit":500}""")))[0];
         var j = ToolJson(r);
-        Assert.Equal(50, j.GetProperty("items").GetArrayLength());
+        Assert.Equal(200, j.GetProperty("items").GetArrayLength());
         Assert.True(j.GetProperty("truncated").GetBoolean());
     }
 

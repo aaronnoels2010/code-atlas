@@ -9,12 +9,14 @@ namespace CodeAtlas.Mcp;
 /// <summary>Read-only MCP server <c>codeatlas-query</c>: newline-delimited JSON-RPC 2.0 over a stream pair.</summary>
 public static class McpQueryServer
 {
-    private const int MaxItems = 50;
+    private const int DefaultLimit = 50;
+    private const int MaxLimit = 200;
+    private const int MaxOffset = 100000;
     internal const int MaxLineBytes = 1024 * 1024;
     private const int ParseErrorCode = -32700, InvalidRequestCode = -32600, MethodNotFoundCode = -32601, InvalidParamsCode = -32602, InternalErrorCode = -32603;
     private static readonly UTF8Encoding Utf8 = new(false);
 
-    private sealed record Loaded(IGraphQuery Query, SnapshotManifest Manifest);
+    private sealed record Loaded(IGraphQuery Query, Graph Graph, SnapshotManifest Manifest);
 
     /// <summary>Reads the snapshot once, then serves requests until the input ends or <paramref name="ct"/> is cancelled.</summary>
     public static async Task RunAsync(Stream input, Stream output, string snapshotDirectory, CancellationToken ct)
@@ -24,7 +26,7 @@ public static class McpQueryServer
         try
         {
             var (graph, manifest) = SnapshotReader.Read(snapshotDirectory);
-            loaded = new Loaded(new InMemoryGraphQuery(graph), manifest);
+            loaded = new Loaded(new InMemoryGraphQuery(graph), graph, manifest);
         }
         catch (Exception e)
         {
@@ -137,18 +139,46 @@ public static class McpQueryServer
         }
     }
 
-    private static readonly string[] ToolNames = ["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees"];
+    private static readonly string[] ToolNames = ["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees",
+        "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots"];
 
     private static JsonArray ToolDefinitions() =>
     [
         Tool("list_snapshots", McpTexts.ListSnapshotsDescription, new JsonObject()),
         Tool("search_symbols", McpTexts.SearchSymbolsDescription, new JsonObject
         {
-            ["text"] = Prop("string", McpTexts.TextArg), ["kind"] = Prop("string", McpTexts.KindArg), ["limit"] = Prop("integer", McpTexts.LimitArg),
+            ["text"] = Prop("string", McpTexts.TextArg), ["kind"] = Prop("string", McpTexts.KindArg),
+            ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
         }, "text"),
         Tool("get_symbol", McpTexts.GetSymbolDescription, new JsonObject { ["id"] = Prop("string", McpTexts.IdArg) }, "id"),
-        Tool("get_callers", McpTexts.GetCallersDescription, new JsonObject { ["symbol"] = Prop("string", McpTexts.SymbolArg) }, "symbol"),
-        Tool("get_callees", McpTexts.GetCalleesDescription, new JsonObject { ["symbol"] = Prop("string", McpTexts.SymbolArg) }, "symbol"),
+        Tool("get_callers", McpTexts.GetCallersDescription, new JsonObject
+        {
+            ["symbol"] = Prop("string", McpTexts.SymbolArg), ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }, "symbol"),
+        Tool("get_callees", McpTexts.GetCalleesDescription, new JsonObject
+        {
+            ["symbol"] = Prop("string", McpTexts.SymbolArg), ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }, "symbol"),
+        Tool("impact_analysis", McpTexts.ImpactAnalysisDescription, new JsonObject
+        {
+            ["symbol"] = Prop("string", McpTexts.SymbolArg), ["direction"] = Prop("string", McpTexts.DirectionArg),
+            ["maxDepth"] = Prop("integer", McpTexts.MaxDepthArg), ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }, "symbol"),
+        Tool("get_dependencies", McpTexts.GetDependenciesDescription, new JsonObject
+        {
+            ["symbol"] = Prop("string", McpTexts.SymbolArg), ["kind"] = Prop("string", McpTexts.KindArgEdge),
+            ["direction"] = Prop("string", McpTexts.DependenciesDirectionArg), ["maxDepth"] = Prop("integer", McpTexts.MaxDepthArg),
+            ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }, "symbol"),
+        Tool("list_diagnostics", McpTexts.ListDiagnosticsDescription, new JsonObject
+        {
+            ["code"] = Prop("string", McpTexts.CodeArg), ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }),
+        Tool("diff_snapshots", McpTexts.DiffSnapshotsDescription, new JsonObject
+        {
+            ["otherSnapshot"] = Prop("string", McpTexts.OtherSnapshotArg), ["ignoreMoves"] = Prop("boolean", McpTexts.IgnoreMovesArg),
+            ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }, "otherSnapshot"),
     ];
 
     private static JsonObject Prop(string type, string description) => new() { ["type"] = type, ["description"] = description };
@@ -183,9 +213,14 @@ public static class McpQueryServer
                 });
             case "search_symbols":
                 if (Str(args, "text") is not { } text) return ToolError(McpTexts.MissingArgument("text"), null);
-                var limit = args["limit"] is JsonValue lv && lv.TryGetValue<int>(out var l) ? Math.Clamp(l, 1, MaxItems) : MaxItems;
-                var found = q.Search(text, Str(args, "kind"), limit + 1);
-                return ToolOk(Page(found.Take(limit).Select(NodeJson), found.Count > limit ? null : found.Count));
+                var (sLimit, sOffset) = PageArgs(args);
+                // Probe one row past the page. When the probe comes back full, more rows may exist
+                // beyond this page, so total stays null and truncated is true. When the probe is
+                // not full, the search was exhaustive and total is the full match count.
+                var probe = q.Search(text, Str(args, "kind"), sOffset + sLimit + 1);
+                var probeFull = probe.Count > sOffset + sLimit;
+                var sTotal = probeFull ? (int?)null : probe.Count;
+                return ToolOk(Page(probe.Skip(sOffset).Take(sLimit).Select(NodeJson), sTotal, sOffset));
             case "get_symbol":
                 if (Str(args, "id") is not { } id) return ToolError(McpTexts.MissingArgument("id"), null);
                 if (q.GetNode(id) is not { } node) return ToolError(McpTexts.SymbolNotFound(id), null);
@@ -197,32 +232,201 @@ public static class McpQueryServer
                     ["callerCount"] = q.Callers(id).Count,
                     ["calleeCount"] = q.Callees(id).Count,
                 });
-            default:
-                if (Str(args, "symbol") is not { } symbol) return ToolError(McpTexts.MissingArgument("symbol"), null);
-                var matches = SymbolResolver.Resolve(q, symbol);
-                if (matches.Count == 0) return ToolError(McpTexts.SymbolNotFound(symbol), null);
-                if (matches.Count > 1)
-                    return ToolError(McpTexts.AmbiguousSymbol(symbol, matches.Count), new JsonObject { ["candidates"] = new JsonArray(matches.Take(MaxItems).Select(NodeJson).ToArray()) });
-                var target = matches[0];
+            case "get_callers":
+            case "get_callees":
+                if (ResolveTarget(args, loaded, out var ccTarget) is { } ccError) return ccError;
+                var (ccLimit, ccOffset) = PageArgs(args);
                 var callers = name == "get_callers";
-                var edges = callers ? q.Callers(target.Id) : q.Callees(target.Id);
-                var result = Page(edges.Take(MaxItems).Select(e => EdgeJson(e, q.GetNode(callers ? e.From : e.To), callers ? e.From : e.To)), edges.Count);
-                result["target"] = NodeJson(target);
-                return ToolOk(result);
+                var edges = callers ? q.Callers(ccTarget.Id) : q.Callees(ccTarget.Id);
+                var ccResult = Page(edges.Skip(ccOffset).Take(ccLimit).Select(e => EdgeJson(e, q.GetNode(callers ? e.From : e.To), callers ? e.From : e.To)), edges.Count, ccOffset);
+                ccResult["target"] = NodeJson(ccTarget);
+                return ToolOk(ccResult);
+            case "impact_analysis":
+                if (ResolveTarget(args, loaded, out var iTarget) is { } iError) return iError;
+                var iDirection = DirectionArg(args, "direction", "callers", ["callers", "callees"]);
+                if (iDirection is null) return ToolError(McpTexts.MissingArgument("direction"), null);
+                var iMaxDepth = MaxDepthArg(args);
+                var iTraversal = Traversal.Traverse(q, iTarget.Id, iDirection == "callers", EdgeKinds.Calls, iMaxDepth);
+                return ToolOk(TraversalPage(args, q, iTarget, iDirection, null, iMaxDepth, iTraversal));
+            case "get_dependencies":
+                if (ResolveTarget(args, loaded, out var dTarget) is { } dError) return dError;
+                var dKind = Str(args, "kind") ?? (args.ContainsKey("kind") ? null : EdgeKinds.DependsOn);
+                if (dKind is null || !EdgeKinds.All.Contains(dKind))
+                    return ToolError(McpTexts.InvalidEdgeKind(Str(args, "kind") ?? ""), null);
+                var dDirection = DirectionArg(args, "direction", "outgoing", ["outgoing", "incoming"]);
+                if (dDirection is null) return ToolError(McpTexts.MissingArgument("direction"), null);
+                var dMaxDepth = MaxDepthArg(args);
+                var dTraversal = Traversal.Traverse(q, dTarget.Id, dDirection == "incoming", dKind, dMaxDepth);
+                return ToolOk(TraversalPage(args, q, dTarget, dDirection, dKind, dMaxDepth, dTraversal));
+            case "list_diagnostics":
+                var (dgLimit, dgOffset) = PageArgs(args);
+                var dgCode = Str(args, "code");
+                var diagnostics = loaded.Graph.Diagnostics
+                    .Where(d => dgCode is null || d.Code == dgCode)
+                    .OrderBy(d => d.Code, StringComparer.Ordinal)
+                    .ThenBy(d => d.Span?.FilePath, StringComparer.Ordinal)
+                    .ThenBy(d => d.Span?.StartLine ?? 0)
+                    .ThenBy(d => d.Span?.StartColumn ?? 0)
+                    .ThenBy(d => d.Message, StringComparer.Ordinal)
+                    .ToList();
+                var dgResult = Page(diagnostics.Skip(dgOffset).Take(dgLimit).Select(DiagnosticJson), diagnostics.Count, dgOffset);
+                return ToolOk(dgResult);
+            case "diff_snapshots":
+                if (Str(args, "otherSnapshot") is not { } otherSnapshot) return ToolError(McpTexts.MissingArgument("otherSnapshot"), null);
+                var ignoreMoves = args["ignoreMoves"] is JsonValue im && im.TryGetValue<bool>(out var ib) && ib;
+                var (fLimit, fOffset) = PageArgs(args);
+                JsonObject diffResult;
+                try
+                {
+                    var (otherGraph, _) = SnapshotReader.Read(otherSnapshot);
+                    diffResult = DiffPage(loaded.Graph, otherGraph, ignoreMoves, fLimit, fOffset);
+                }
+                catch (Exception e) { return ToolError(McpTexts.SnapshotUnavailable(e.Message), null); }
+                return ToolOk(diffResult);
+            default:
+                throw new InvalidOperationException("Unknown tool: " + name);
         }
     }
 
     private static string? Str(JsonObject args, string key) =>
         args[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
 
-    /// <summary>Bounded list. <paramref name="total"/> is null when the search itself was cut at the limit.</summary>
-    private static JsonObject Page(IEnumerable<JsonNode> items, int? total)
+    private static (int Limit, int Offset) PageArgs(JsonObject args)
+    {
+        var limit = args["limit"] is JsonValue lv && lv.TryGetValue<int>(out var l) ? Math.Clamp(l, 1, MaxLimit) : DefaultLimit;
+        var offset = args["offset"] is JsonValue ov && ov.TryGetValue<int>(out var o) ? Math.Clamp(o, 0, MaxOffset) : 0;
+        return (limit, offset);
+    }
+
+    private static int MaxDepthArg(JsonObject args) =>
+        args["maxDepth"] is JsonValue mv && mv.TryGetValue<int>(out var d) ? Math.Clamp(d, 1, 10) : 3;
+
+    /// <returns>The default when the argument is absent, the value when allowed, or null when present but invalid.</returns>
+    private static string? DirectionArg(JsonObject args, string key, string fallback, string[] allowed)
+    {
+        if (!args.ContainsKey(key)) return fallback;
+        var value = Str(args, key);
+        return value is not null && allowed.Contains(value, StringComparer.Ordinal) ? value : null;
+    }
+
+    /// <summary>Resolves the <c>symbol</c> argument exactly like get_callers. Returns a tool error, or null with <paramref name="target"/> set.</summary>
+    private static JsonObject? ResolveTarget(JsonObject args, Loaded loaded, out Node target)
+    {
+        target = null!;
+        if (Str(args, "symbol") is not { } symbol) return ToolError(McpTexts.MissingArgument("symbol"), null);
+        var matches = SymbolResolver.Resolve(loaded.Query, symbol);
+        if (matches.Count == 0) return ToolError(McpTexts.SymbolNotFound(symbol), null);
+        if (matches.Count > 1)
+            return ToolError(McpTexts.AmbiguousSymbol(symbol, matches.Count), new JsonObject { ["candidates"] = new JsonArray(matches.Take(MaxLimit).Select(NodeJson).ToArray()) });
+        target = matches[0];
+        return null;
+    }
+
+    private static JsonObject TraversalPage(JsonObject args, IGraphQuery q, Node target, string direction, string? kind, int maxDepth, TraversalResult traversal)
+    {
+        var (limit, offset) = PageArgs(args);
+        // truncated: page cuts the ordered hits, or the traversal stopped at the visited cap
+        // while undiscovered neighbors were still reachable. At the cap, Hits.Count is not the
+        // full reach, so total stays null like the search probe; visited keeps the capped count.
+        var total = traversal.TruncatedByCap ? (int?)null : traversal.Hits.Count;
+        var result = Page(traversal.Hits.Skip(offset).Take(limit).Select(h => TraversalJson(q, h)), total, offset, traversal.TruncatedByCap);
+        result["target"] = NodeJson(target);
+        result["direction"] = direction;
+        if (kind is not null) result["kind"] = kind;
+        result["maxDepth"] = maxDepth;
+        result["visited"] = traversal.Hits.Count;
+        return result;
+    }
+
+    private static JsonNode TraversalJson(IGraphQuery q, TraversalHit hit)
+    {
+        var edge = hit.DiscoveryEdge;
+        return new JsonObject
+        {
+            ["symbol"] = q.GetNode(hit.NodeId) is { } node ? NodeJson(node) : new JsonObject { ["id"] = hit.NodeId },
+            ["depth"] = hit.Depth,
+            ["edge"] = new JsonObject
+            {
+                ["kind"] = edge.Kind,
+                ["confidence"] = edge.Confidence.ToString(),
+                ["span"] = SpanJson(edge.Span),
+                ["extractor"] = edge.Extractor,
+            },
+        };
+    }
+
+    private static JsonNode DiagnosticJson(Diagnostic d) => new JsonObject
+    {
+        ["code"] = d.Code,
+        ["message"] = d.Message,
+        ["span"] = SpanJson(d.Span),
+        ["extractor"] = d.Extractor,
+    };
+
+    private static JsonObject DiffPage(Graph before, Graph after, bool ignoreMoves, int limit, int offset)
+    {
+        var diff = SnapshotDiff.Compare(before, after);
+        var movedNodes = ignoreMoves ? 0 : diff.MovedNodes.Count;
+        var movedEdges = ignoreMoves ? 0 : diff.MovedEdges.Count;
+        var counts = new JsonObject
+        {
+            ["addedNodes"] = diff.AddedNodes.Count,
+            ["removedNodes"] = diff.RemovedNodes.Count,
+            ["changedNodes"] = diff.ChangedNodes.Count,
+            ["movedNodes"] = movedNodes,
+            ["addedEdges"] = diff.AddedEdges.Count,
+            ["removedEdges"] = diff.RemovedEdges.Count,
+            ["movedEdges"] = movedEdges,
+            ["addedDiagnostics"] = diff.AddedDiagnostics.Count,
+            ["removedDiagnostics"] = diff.RemovedDiagnostics.Count,
+        };
+
+        var items = new List<JsonNode>();
+        foreach (var id in diff.AddedNodes) items.Add(NodeDiffJson("addedNodes", id));
+        foreach (var id in diff.RemovedNodes) items.Add(NodeDiffJson("removedNodes", id));
+        foreach (var change in diff.ChangedNodes)
+            items.Add(new JsonObject
+            {
+                ["category"] = "changedNodes", ["id"] = change.Id,
+                ["fields"] = new JsonArray(change.Fields.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray()),
+            });
+        if (!ignoreMoves)
+        {
+            foreach (var id in diff.MovedNodes) items.Add(NodeDiffJson("movedNodes", id));
+        }
+        foreach (var e in diff.AddedEdges) items.Add(EdgeDiffJson("addedEdges", e));
+        foreach (var e in diff.RemovedEdges) items.Add(EdgeDiffJson("removedEdges", e));
+        if (!ignoreMoves)
+        {
+            foreach (var e in diff.MovedEdges) items.Add(EdgeDiffJson("movedEdges", e));
+        }
+        foreach (var t in diff.AddedDiagnostics) items.Add(new JsonObject { ["category"] = "addedDiagnostics", ["text"] = t });
+        foreach (var t in diff.RemovedDiagnostics) items.Add(new JsonObject { ["category"] = "removedDiagnostics", ["text"] = t });
+
+        var result = Page(items.Skip(offset).Take(limit), items.Count, offset);
+        result["counts"] = counts;
+        result["ignoreMoves"] = ignoreMoves;
+        return result;
+    }
+
+    private static JsonNode NodeDiffJson(string category, string id) => new JsonObject { ["category"] = category, ["id"] = id };
+
+    private static JsonNode EdgeDiffJson(string category, EdgeKey e) => new JsonObject { ["category"] = category, ["from"] = e.From, ["kind"] = e.Kind, ["to"] = e.To };
+
+    /// <summary>
+    /// One page of a list. <paramref name="total"/> is the full result size when known, or null when a probe showed more rows exist.
+    /// Truncated is true when total is null, when offset plus count is below total, or when <paramref name="forceTruncated"/> is set (traversal cap).
+    /// </summary>
+    private static JsonObject Page(IEnumerable<JsonNode> items, int? total, int offset, bool forceTruncated = false)
     {
         var list = items.ToList();
+        var truncated = forceTruncated || total is null || (total is { } t && offset + list.Count < t);
         return new JsonObject
         {
             ["count"] = list.Count,
-            ["truncated"] = total is null || total > list.Count,
+            ["truncated"] = truncated,
+            ["total"] = total is { } tv ? (JsonNode?)JsonValue.Create(tv) : null,
+            ["offset"] = offset,
             ["items"] = new JsonArray(list.ToArray()),
         };
     }
