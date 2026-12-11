@@ -40,6 +40,7 @@ function localExportNames(ts, sf) {
  */
 export function collectDeclarations(ctx) {
   const { ts, sf, path, ownerId, graph } = ctx;
+  const fileFacets = ctx.fileFacets ?? {};
   const exportedNames = localExportNames(ts, sf);
   const sp = (n) => span(ts, sf, path, n);
   const idOf = (frag) => `ts::${path}#${frag}`;
@@ -59,7 +60,7 @@ export function collectDeclarations(ctx) {
     const id = idOf(name);
     if (!claim(id, "type", node)) return null;
     const exported = hasMod(ts, node, ts.SyntaxKind.ExportKeyword) || exportedNames.has(name);
-    graph.addNode({ id, kind: "type", name, span: sp(node), facets: { "ts.kind": kind, "ts.exported": str(exported) } });
+    graph.addNode({ id, kind: "type", name, span: sp(node), facets: { ...fileFacets, "ts.kind": kind, "ts.exported": str(exported) } });
     graph.addEdge(ownerId, "declares", id);
     ctx.typeDeclToId.set(node, id);
     return id;
@@ -68,7 +69,7 @@ export function collectDeclarations(ctx) {
   const addCallable = (id, name, node, facets, fnNode, parentId) => {
     if (!claim(id, "callable", node)) return;
     const hasBody = Boolean(fnNode.body);
-    graph.addNode({ id, kind: "callable", name, span: sp(node), facets, hasBody });
+    graph.addNode({ id, kind: "callable", name, span: sp(node), facets: { ...fileFacets, ...facets }, hasBody });
     graph.addEdge(parentId, "declares", id);
     ctx.declToId.set(node, id);
     if (fnNode !== node) ctx.declToId.set(fnNode, id);
@@ -94,7 +95,7 @@ export function collectDeclarations(ctx) {
         }, m, typeId);
       } else if (ts.isPropertyDeclaration(m) || ts.isPropertySignature(m)) {
         if (!claim(id, "field", m)) continue;
-        graph.addNode({ id, kind: "field", name, span: sp(m), facets: { "ts.kind": "property" } });
+        graph.addNode({ id, kind: "field", name, span: sp(m), facets: { ...fileFacets, "ts.kind": "property" } });
         graph.addEdge(typeId, "declares", id);
       }
     }

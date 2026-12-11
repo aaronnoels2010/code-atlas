@@ -24,6 +24,7 @@ internal static class Resources
     public const string RouteInvalidMessage = "Route template '{0}' is not a valid path and gives no endpoint.";
 
     public const string RouteNonLiteralCode = "csharp.route-nonliteral";
+    public const string RouteNonLiteralMapMessage = "Route path of the Map call '{0}' is not a string constant and gives no endpoint.";
     public const string RouteNonLiteralMessage = "Route template of attribute '{0}' is not a string constant and gives no endpoint.";
 
     public const string SourceTooLargeCode = "csharp.source-too-large";
@@ -96,4 +97,5 @@ internal static class Facet
     public const string HttpMethod = "http.method";
     public const string HttpPath = "http.path";
     public const string HttpTemplate = "http.template";
+    public const string HttpHandler = "http.handler";
 }

@@ -24,8 +24,64 @@ public sealed class FlowQueriesTests
             points.Select(p => p.Id));
     }
 
-    private static Node FrontendNode(string id, string kind = NodeKinds.Callable) =>
-        new(id, kind, id, null, "frontend-ts", "1", TestData.NoFacets);
+    private static Node FrontendNode(string id, string kind = NodeKinds.Callable, Dictionary<string, string>? facets = null) =>
+        new(id, kind, id[(id.LastIndexOf('#') + 1)..], null, "frontend-ts", "1", facets ?? TestData.NoFacets);
+
+    [Fact]
+    public void EntryPoints_SkipsTestAndGeneratedFacetCandidatesOfAnyKind()
+    {
+        var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
+            [
+                new Node("endpoint::GET /real", NodeKinds.Endpoint, "GET /real", null, "csharp-roslyn", "1", TestData.NoFacets),
+                new Node("endpoint::GET /test", NodeKinds.Endpoint, "GET /test", null, "csharp-roslyn", "1",
+                    new Dictionary<string, string> { [CoreFacets.Test] = "true" }),
+                FrontendNode("ts::src/App.tsx#App", facets: new Dictionary<string, string> { [CoreFacets.Generated] = "true" }),
+                FrontendNode("ts::src/App.tsx#RealApp"),
+                TestData.N("cs::leaf"),
+            ],
+            [
+                TestData.E("ts::src/App.tsx#App", "cs::leaf"),
+                TestData.E("ts::src/App.tsx#RealApp", "cs::leaf"),
+            ])));
+
+        var points = FlowQueries.EntryPoints(q);
+
+        Assert.Contains(points, p => p.Id == "endpoint::GET /real");
+        Assert.Contains(points, p => p.Id == "ts::src/App.tsx#RealApp");
+        Assert.DoesNotContain(points, p => p.Id == "endpoint::GET /test");
+        Assert.DoesNotContain(points, p => p.Id == "ts::src/App.tsx#App");
+    }
+
+    [Fact]
+    public void EntryPoints_FrontendCallableNeedsComponentShape()
+    {
+        var jsxEdge = new Edge("ts::src/lower.tsx#lower", "cs::leaf", EdgeKinds.Calls, null, "frontend-ts",
+            Confidence.Exact, new Dictionary<string, string> { ["react.jsx"] = "true" });
+        var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
+            [
+                FrontendNode("ts::src/lower.tsx#lower"),
+                FrontendNode("ts::src/util.ts#helperFn"),
+                FrontendNode("ts::src/C.tsx#Widget.method", facets: new Dictionary<string, string> { ["ts.kind"] = "method" }),
+                FrontendNode("ts::src/plain.ts#PlainType", NodeKinds.Type),
+                FrontendNode("vue::src/App.vue", NodeKinds.Type, new Dictionary<string, string> { ["vue.component"] = "true" }),
+                TestData.N("cs::leaf"),
+            ],
+            [
+                jsxEdge,
+                TestData.E("ts::src/util.ts#helperFn", "cs::leaf"),
+                TestData.E("ts::src/C.tsx#Widget.method", "cs::leaf"),
+                TestData.E("ts::src/plain.ts#PlainType", "cs::leaf", EdgeKinds.References),
+                TestData.E("vue::src/App.vue", "cs::leaf", EdgeKinds.References),
+            ])));
+
+        var points = FlowQueries.EntryPoints(q);
+
+        Assert.Contains(points, p => p.Id == "ts::src/lower.tsx#lower");
+        Assert.Contains(points, p => p.Id == "vue::src/App.vue");
+        Assert.DoesNotContain(points, p => p.Id == "ts::src/util.ts#helperFn");
+        Assert.DoesNotContain(points, p => p.Id == "ts::src/C.tsx#Widget.method");
+        Assert.DoesNotContain(points, p => p.Id == "ts::src/plain.ts#PlainType");
+    }
 
     [Fact]
     public void EntryPoints_FrontendRootQualifiesUsedChildLeafAndPlainDoNot()
@@ -55,7 +111,8 @@ public sealed class FlowQueriesTests
     {
         var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
             [
-                FrontendNode("ts::src/app.component.ts#AppComponent", NodeKinds.Type),
+                FrontendNode("ts::src/app.component.ts#AppComponent", NodeKinds.Type,
+                    new Dictionary<string, string> { ["angular.component"] = "true" }),
                 TestData.N("file::src/app.component.ts", "app.component.ts", NodeKinds.File),
                 TestData.N("ts::x#Child", "Child", NodeKinds.Type),
             ],
@@ -91,7 +148,8 @@ public sealed class FlowQueriesTests
     {
         var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
             [
-                FrontendNode("ts::src/app.component.ts#AppComponent", NodeKinds.Type),
+                FrontendNode("ts::src/app.component.ts#AppComponent", NodeKinds.Type,
+                    new Dictionary<string, string> { ["angular.component"] = "true" }),
                 TestData.N("file::src/app.component.html", "app.component.html", NodeKinds.File),
             ],
             [TestData.E("ts::src/app.component.ts#AppComponent", "file::src/app.component.html", EdgeKinds.DependsOn)])));

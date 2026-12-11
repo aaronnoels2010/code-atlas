@@ -28,6 +28,13 @@ public static class EdgeKinds
     };
 }
 
+/// <summary>Universal facet keys (schema ucg/1): each analyzer detects the patterns for its ecosystem; Core reads only the facets.</summary>
+public static class CoreFacets
+{
+    public const string Test = "core.test";
+    public const string Generated = "core.generated";
+}
+
 public sealed record Node(string Id, string Kind, string Name, SourceSpan? Span, string Extractor, string ExtractorVersion, IReadOnlyDictionary<string, string> Facets);
 
 public sealed record Edge(string From, string To, string Kind, SourceSpan? Span, string Extractor, Confidence Confidence, IReadOnlyDictionary<string, string> Facets);

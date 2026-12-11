@@ -39,6 +39,7 @@ public static class FlowQueries
     /// <c>references</c>, or <c>depends_on</c> edge.</summary>
     public static IReadOnlyList<Node> EntryPoints(IGraphQuery query) =>
         query.AllNodes()
+            .Where(n => Facet(n, CoreFacets.Test) != "true" && Facet(n, CoreFacets.Generated) != "true")
             .Where(n => n.Kind == NodeKinds.Endpoint
                 || (n.Kind == NodeKinds.Callable
                     && (Facet(n, "jcl.kind") == "job" || Facet(n, "cobol.kind") == "program"))
@@ -52,9 +53,16 @@ public static class FlowQueries
         if (node.Kind is not (NodeKinds.Callable or NodeKinds.Type)) return false;
         if (query.EdgesTo(node.Id, EdgeKinds.Calls).Count > 0) return false;
         if (query.EdgesTo(node.Id, EdgeKinds.References).Count > 0) return false;
-        return query.EdgesFrom(node.Id, EdgeKinds.Calls).Count > 0
-            || query.EdgesFrom(node.Id, EdgeKinds.References).Count > 0
-            || query.EdgesFrom(node.Id, EdgeKinds.DependsOn).Count > 0;
+        if (query.EdgesFrom(node.Id, EdgeKinds.Calls).Count == 0
+            && query.EdgesFrom(node.Id, EdgeKinds.References).Count == 0
+            && query.EdgesFrom(node.Id, EdgeKinds.DependsOn).Count == 0) return false;
+        if (node.Kind == NodeKinds.Type)
+            return Facet(node, "angular.component") == "true" || Facet(node, "vue.component") == "true";
+        var tsKind = Facet(node, "ts.kind");
+        if (tsKind is "method" or "signature" or "constructor") return false;
+        if (node.Name.Length > 0 && char.IsUpper(node.Name[0])) return true;
+        return query.EdgesFrom(node.Id, EdgeKinds.Calls)
+            .Any(e => e.Facets.TryGetValue("react.jsx", out var jsx) && jsx == "true");
     }
 
     /// <summary>

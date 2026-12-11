@@ -15,6 +15,24 @@ public sealed class FixtureAnalysisTests
     private static InMemoryGraphQuery Query => new(Graph);
 
     [Fact]
+    public void TestProjectAndGeneratedFileNodesCarryCoreFacets()
+    {
+        using var repo = new TempRepo()
+            .Write("L/A.cs", "public class Foo { public void Run() { } }")
+            .Write("L/Gen.g.cs", "public class GenThing { public void Run() { } }")
+            .Write("T/B.cs", "public class BarTests { public void Check() { } }")
+            .Project("L/L.csproj", "L", ["L/A.cs", "L/Gen.g.cs"])
+            .Project("T/T.csproj", "T", ["T/B.cs"], kind: ProjectKinds.Test);
+        var f = repo.Analyze().CSharp;
+
+        Assert.Equal("true", f.Nodes.Single(n => n.Id == "cs:T:BarTests").Facets[CoreFacets.Test]);
+        Assert.Equal("true", f.Nodes.Single(n => n.Id == "cs:T:BarTests/Check()").Facets[CoreFacets.Test]);
+        Assert.Equal("true", f.Nodes.Single(n => n.Id == "cs:L:GenThing").Facets[CoreFacets.Generated]);
+        Assert.False(f.Nodes.Single(n => n.Id == "cs:L:Foo").Facets.ContainsKey(CoreFacets.Test));
+        Assert.False(f.Nodes.Single(n => n.Id == "cs:L:Foo").Facets.ContainsKey(CoreFacets.Generated));
+    }
+
+    [Fact]
     public void CallersOfAddAreExactlyTheFourExpectedCallers()
     {
         var callers = Query.Callers(Add).Select(e => e.From).Distinct().Order(StringComparer.Ordinal).ToArray();

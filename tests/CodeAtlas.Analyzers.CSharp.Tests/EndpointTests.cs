@@ -26,6 +26,131 @@ public sealed class EndpointTests
     private static List<string> Endpoints(GraphFragment f) =>
         f.Nodes.Where(n => n.Kind == NodeKinds.Endpoint).Select(n => n.Id).Order(StringComparer.Ordinal).ToList();
 
+    [Fact]
+    public void MinimalApi_MethodGroupHandlerGivesEndpointAndExactExposes()
+    {
+        var f = Analyze("""
+            public class ParseEndpoint
+            {
+                public void MapEndpoint(object app)
+                {
+                    app.MapPost("parse/card-list", Handler);
+                }
+
+                private void Handler() { }
+            }
+            """);
+        var node = Assert.Single(f.Nodes, n => n.Kind == NodeKinds.Endpoint);
+        Assert.Equal("endpoint::POST /parse/card-list", node.Id);
+        Assert.Equal("POST", node.Facets["http.method"]);
+        Assert.Equal("/parse/card-list", node.Facets["http.path"]);
+        var edge = Assert.Single(Exposes(f));
+        Assert.Equal("cs:L:ParseEndpoint/Handler()", edge.From);
+        Assert.Equal(Confidence.Exact, edge.Confidence);
+    }
+
+    [Fact]
+    public void MinimalApi_LambdaHandlerExposesFromEnclosingMethod()
+    {
+        var f = Analyze("""
+            public class GetEndpoint
+            {
+                public void MapEndpoint(object app)
+                {
+                    app.MapGet("things", () => 42);
+                }
+            }
+            """);
+        var edge = Assert.Single(Exposes(f));
+        Assert.Equal("cs:L:GetEndpoint/MapEndpoint(object)", edge.From);
+        Assert.Equal("endpoint::GET /things", edge.To);
+    }
+
+    [Fact]
+    public void MinimalApi_GroupVariablePrefixJoinsPath()
+    {
+        var f = Analyze("""
+            public class GetEndpoint
+            {
+                public void MapEndpoint(object app)
+                {
+                    var group = app.MapGroup("v1");
+                    group.MapGet("things", Handler);
+                }
+
+                private void Handler() { }
+            }
+            """);
+        Assert.Contains("endpoint::GET /v1/things", Endpoints(f));
+    }
+
+    [Fact]
+    public void MinimalApi_SameGroupNameInTwoMethodsKeepsSeparatePrefixes()
+    {
+        var f = Analyze("""
+            public class AEndpoint
+            {
+                public void MapEndpoint(object app)
+                {
+                    var group = app.MapGroup("v1");
+                    group.MapGet("a", Handler);
+                }
+
+                private void Handler() { }
+            }
+
+            public class BEndpoint
+            {
+                public void MapEndpoint(object app)
+                {
+                    var group = app.MapGroup("v2");
+                    group.MapGet("b", Handler);
+                }
+
+                private void Handler() { }
+            }
+            """);
+        Assert.Contains("endpoint::GET /v1/a", Endpoints(f));
+        Assert.Contains("endpoint::GET /v2/b", Endpoints(f));
+    }
+
+    [Fact]
+    public void MinimalApi_LocalFunctionHandlerGetsExposesEdgeToLocalNode()
+    {
+        var f = Analyze("""
+            public class GetEndpoint
+            {
+                public void MapEndpoint(object app)
+                {
+                    void Handler() { }
+                    app.MapGet("local", Handler);
+                }
+            }
+            """);
+        var edge = Assert.Single(Exposes(f));
+        Assert.Equal("endpoint::GET /local", edge.To);
+        Assert.Contains("Handler", edge.From, StringComparison.Ordinal);
+        Assert.Equal(Confidence.Exact, edge.Confidence);
+    }
+
+    [Fact]
+    public void MinimalApi_NonConstantPathGivesNoEndpoint()
+    {
+        var f = Analyze("""
+            public class GetEndpoint
+            {
+                public void MapEndpoint(object app, string path)
+                {
+                    app.MapGet(path, Handler);
+                }
+
+                private void Handler() { }
+            }
+            """);
+        Assert.Empty(Endpoints(f));
+        Assert.Contains(f.Diagnostics, d => d.Code == "csharp.route-nonliteral");
+    }
+
     private static List<Edge> Exposes(GraphFragment f) => f.Edges.Where(e => e.Kind == EdgeKinds.Exposes).ToList();
 
     [Fact]

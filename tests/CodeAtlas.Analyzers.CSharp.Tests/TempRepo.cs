@@ -46,9 +46,9 @@ internal sealed class TempRepo : IDisposable
         _files.Add(new ScannedFile(relativePath, language, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes.Length));
     }
 
-    public TempRepo Project(string path, string name, string[] sources, string[]? references = null)
+    public TempRepo Project(string path, string name, string[] sources, string[]? references = null, string kind = ProjectKinds.ClassLibrary)
     {
-        _projects.Add(new ProjectInfo(path, name, ProjectKinds.ClassLibrary, false, sources, references ?? [], [], new Dictionary<string, string>()));
+        _projects.Add(new ProjectInfo(path, name, kind, false, sources, references ?? [], [], new Dictionary<string, string>()));
         return this;
     }
 

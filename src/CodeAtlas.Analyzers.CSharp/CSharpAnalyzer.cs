@@ -131,9 +131,61 @@ public sealed class CSharpAnalyzer : IAnalyzer
             ForEachProject(compiled, EmitEndpoints);
             ForEachProject(compiled, IndexDispatch);
             ForEachProject(compiled, EmitCalls);
+            ApplyCoreFacets(projects);
 
             return new GraphFragment(_nodes.Values.ToList(), _edges, _diagnostics);
         }
+
+        /// <summary>Universal facets from project kind and file path: test projects and generated files.
+        /// One pass over the emitted nodes; Core reads only the facets.</summary>
+        private void ApplyCoreFacets(List<ProjectInfo> projects)
+        {
+            var kindByName = new Dictionary<string, string>(StringComparer.Ordinal);
+            var kindByPath = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var p in projects)
+            {
+                kindByName.TryAdd(p.Name, p.Kind);
+                kindByPath.TryAdd(p.Path, p.Kind);
+            }
+            foreach (var id in _nodes.Keys.ToList())
+            {
+                var node = _nodes[id];
+                var path = node.Span?.FilePath
+                    ?? (node.Id.StartsWith("file::", StringComparison.Ordinal) ? node.Id[6..] : null);
+                var segments = path is null ? [] : PathSegments(path);
+                var isTest = IsTestSegments(segments)
+                    || (ProjectNameOf(node.Id) is { } projectName && kindByName.GetValueOrDefault(projectName) == ProjectKinds.Test)
+                    || (node.Id.StartsWith("proj::", StringComparison.Ordinal)
+                        && kindByPath.GetValueOrDefault(node.Id[6..]) == ProjectKinds.Test);
+                var isGenerated = IsGeneratedSegments(segments);
+                if (!isTest && !isGenerated) continue;
+                var facets = new Dictionary<string, string>(node.Facets, StringComparer.Ordinal);
+                if (isTest) facets[CoreFacets.Test] = "true";
+                if (isGenerated) facets[CoreFacets.Generated] = "true";
+                _nodes[id] = node with { Facets = facets };
+            }
+        }
+
+        private static string? ProjectNameOf(string id)
+        {
+            if (!id.StartsWith("cs:", StringComparison.Ordinal)) return null;
+            var rest = id[3..];
+            var cut = rest.IndexOf(':');
+            return cut > 0 ? rest[..cut] : null;
+        }
+
+        private static bool IsTestSegments(string[] segments) =>
+            segments.Any(s => s == "__tests__" || s == "Tests" || s.EndsWith(".Tests", StringComparison.Ordinal));
+
+        private static bool IsGeneratedPath(string path) => IsGeneratedSegments(PathSegments(path));
+
+        private static bool IsGeneratedSegments(string[] segments) =>
+            segments.Length > 0 && (segments.Contains("obj")
+                || segments[^1].EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)
+                || segments[^1].EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase));
+
+        private static string[] PathSegments(string path) =>
+            path.Split('/', '\\', StringSplitOptions.RemoveEmptyEntries);
 
         private readonly Dictionary<ProjectInfo, Stopwatch> _bindClocks = [];
         private readonly HashSet<ProjectInfo> _bindTimedOut = [];
@@ -483,9 +535,10 @@ public sealed class CSharpAnalyzer : IAnalyzer
                     if (attributes.Any(a => EndpointRoutes.AttributeName(a) == "NonAction")) continue;
                     var from = SymbolIds.Member(c.Project.Name, method);
                     foreach (var route in EndpointRoutes.ActionRoutes(type.Name, method.Name, classTemplates, attributes, Resolve))
-                        EmitEndpoint(from, route);
+                        EmitEndpoint(c.Project, from, route);
                 }
             }
+            EmitMinimalEndpoints(c);
         }
 
         private static IEnumerable<AttributeSyntax> AttributesOf(ISymbol symbol) =>
@@ -503,26 +556,173 @@ public sealed class CSharpAnalyzer : IAnalyzer
         private void ReportNonLiteral(AttributeSyntax attribute) =>
             _diagnostics.Add(new Diagnostic(Resources.RouteNonLiteralCode, string.Format(Resources.RouteNonLiteralMessage, attribute.Name), SpanOf(attribute), _owner.Id));
 
-        private void EmitEndpoint(string from, ActionRoute route)
+        private void EmitEndpoint(ProjectInfo project, string from, ActionRoute route)
         {
             if (route.Template is null)
             {
                 ReportNonLiteral(route.Attribute);
                 return;
             }
-            var path = HttpPaths.Normalize(route.Template);
-            if (!path.StartsWith('/') || route.Template.Contains('\\') || HasLoneSurrogate(route.Template))
+            EmitEndpointCore(project, from, route.Method, route.Template, route.Attribute, Confidence.Exact,
+                new Dictionary<string, string> { [Facet.HttpTemplate] = route.Template });
+        }
+
+        private void EmitEndpointCore(ProjectInfo project, string? from, string verb, string template, SyntaxNode spanNode, Confidence confidence, Dictionary<string, string> edgeFacets)
+        {
+            var path = HttpPaths.Normalize(template);
+            if (!path.StartsWith('/') || template.Contains('\\') || HasLoneSurrogate(template))
             {
-                _diagnostics.Add(new Diagnostic(Resources.RouteInvalidCode, string.Format(Resources.RouteInvalidMessage, ReplaceLoneSurrogates(route.Template)), SpanOf(route.Attribute), _owner.Id));
+                _diagnostics.Add(new Diagnostic(Resources.RouteInvalidCode, string.Format(Resources.RouteInvalidMessage, ReplaceLoneSurrogates(template)), SpanOf(spanNode), _owner.Id));
                 return;
             }
-            var method = EndpointRoutes.FacetMethod(route.Method);
+            var method = EndpointRoutes.FacetMethod(verb);
             var name = method + " " + path;
             var id = SymbolId.Create("endpoint", "", name);
-            AddNode(new Node(id, NodeKinds.Endpoint, name, null, _owner.Id, _owner.Version,
-                new Dictionary<string, string> { [Facet.HttpMethod] = method, [Facet.HttpPath] = path }));
-            AddEdge(from, id, EdgeKinds.Exposes, SpanOf(route.Attribute), Confidence.Exact,
-                new Dictionary<string, string> { [Facet.HttpTemplate] = route.Template });
+            var facets = new Dictionary<string, string> { [Facet.HttpMethod] = method, [Facet.HttpPath] = path };
+            if (project.Kind == ProjectKinds.Test) facets[CoreFacets.Test] = "true";
+            if (IsGeneratedPath(spanNode.SyntaxTree.FilePath)) facets[CoreFacets.Generated] = "true";
+            AddNode(new Node(id, NodeKinds.Endpoint, name, null, _owner.Id, _owner.Version, facets));
+            if (from is not null && _nodes.ContainsKey(from))
+                AddEdge(from, id, EdgeKinds.Exposes, SpanOf(spanNode), confidence, edgeFacets);
+        }
+
+        private static readonly Dictionary<string, string> MinimalVerbs = new(StringComparer.Ordinal)
+        {
+            ["MapGet"] = "GET", ["MapPost"] = "POST", ["MapPut"] = "PUT", ["MapDelete"] = "DELETE", ["MapPatch"] = "PATCH",
+        };
+
+        /// <summary>Minimal API registrations: <c>app.MapPost("path", Handler)</c> gives an endpoint node plus an
+        /// exposes edge from the handler. Name-based like attribute routing; the path must be a string constant.
+        /// A same-file <c>MapGroup("prefix")</c> variable joins its prefix to the path.</summary>
+        private void EmitMinimalEndpoints(Compiled c)
+        {
+            string? ConstantString(SemanticModel model, ExpressionSyntax e) =>
+                model.GetConstantValue(e, _ct) is { HasValue: true, Value: string text } ? text : null;
+
+            ArgumentSyntax? PickArg(SeparatedSyntaxList<ArgumentSyntax> arguments, int positionalIndex, string name)
+            {
+                foreach (var a in arguments)
+                    if (a.NameColon?.Name.Identifier.Text == name) return a;
+                var positional = arguments.Where(a => a.NameColon is null).ToList();
+                return positionalIndex < positional.Count ? positional[positionalIndex] : null;
+            }
+
+            string? ResolveNodeId(IMethodSymbol symbol)
+            {
+                var projectNames = new List<string> { c.Project.Name };
+                projectNames.AddRange(_projectNames.Where(n => n != c.Project.Name).Order(StringComparer.Ordinal));
+                foreach (var projectName in projectNames)
+                {
+                    if (SymbolIds.LocalFunction(projectName, symbol) is { } localId && _nodes.ContainsKey(localId))
+                        return localId;
+                    var memberId = SymbolIds.Member(projectName, symbol);
+                    if (_nodes.ContainsKey(memberId)) return memberId;
+                }
+                return null;
+            }
+
+            foreach (var tree in c.Trees)
+            {
+                _ct.ThrowIfCancellationRequested();
+                var model = c.Compilation.GetSemanticModel(tree);
+                var root = tree.GetRoot(_ct);
+
+                var groups = new Dictionary<ISymbol, string>(SymbolEqualityComparer.Default);
+                foreach (var declarator in root.DescendantNodes().OfType<VariableDeclaratorSyntax>())
+                {
+                    _ct.ThrowIfCancellationRequested();
+                    if (declarator.Initializer?.Value is InvocationExpressionSyntax groupCall
+                        && groupCall.Expression is MemberAccessExpressionSyntax groupAccess
+                        && groupAccess.Name.Identifier.Text == "MapGroup"
+                        && groupCall.ArgumentList.Arguments.Count > 0
+                        && ConstantString(model, groupCall.ArgumentList.Arguments[0].Expression) is { } prefix
+                        && model.GetDeclaredSymbol(declarator, _ct) is { } local)
+                        groups[local] = prefix;
+                }
+
+                foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                {
+                    _ct.ThrowIfCancellationRequested();
+                    if (invocation.Expression is not MemberAccessExpressionSyntax access
+                        || !MinimalVerbs.TryGetValue(access.Name.Identifier.Text, out var verb)) continue;
+                    var arguments = invocation.ArgumentList.Arguments;
+                    var pathArgument = PickArg(arguments, 0, "pattern");
+                    var handlerArgument = PickArg(arguments, 1, "handler");
+                    if (pathArgument is null || handlerArgument is null) continue;
+                    if (ConstantString(model, pathArgument.Expression) is not { } rawPath)
+                    {
+                        _diagnostics.Add(new Diagnostic(Resources.RouteNonLiteralCode,
+                            string.Format(Resources.RouteNonLiteralMapMessage, access.Name.Identifier.Text), SpanOf(invocation), _owner.Id));
+                        continue;
+                    }
+                    var receiverSymbol = access.Expression is IdentifierNameSyntax receiver
+                        ? model.GetSymbolInfo(receiver, _ct).Symbol
+                        : null;
+                    var template = receiverSymbol is not null && groups.TryGetValue(receiverSymbol, out var prefix)
+                        ? prefix.TrimEnd('/') + "/" + rawPath.TrimStart('/')
+                        : rawPath;
+
+                    string? from = null;
+                    var confidence = Confidence.Exact;
+                    var edgeFacets = new Dictionary<string, string> { [Facet.HttpTemplate] = template };
+                    var handlerExpression = handlerArgument.Expression;
+                    while (handlerExpression is ParenthesizedExpressionSyntax paren) handlerExpression = paren.Expression;
+                    var handlerSymbol = model.GetSymbolInfo(handlerExpression, _ct).Symbol as IMethodSymbol;
+                    if (handlerSymbol is null || handlerSymbol.MethodKind == MethodKind.AnonymousFunction)
+                    {
+                        var group = model.GetMemberGroup(handlerExpression, _ct).OfType<IMethodSymbol>()
+                            .Where(m => IsDeclared(m)).ToList();
+                        if (group.Count == 1) handlerSymbol = group[0];
+                    }
+                    var enclosingMethod = invocation.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault() is { } methodDecl
+                        ? model.GetDeclaredSymbol(methodDecl, _ct) as IMethodSymbol
+                        : model.GetEnclosingSymbol(invocation.Span.Start, _ct) as IMethodSymbol;
+                    var viaNameFallback = false;
+                    if (handlerSymbol is null || handlerSymbol.MethodKind == MethodKind.AnonymousFunction || !IsDeclared(handlerSymbol))
+                    {
+                        // A method group against an unbound receiver gives no symbol: fall back to the unique
+                        // declared overload of that name on the enclosing type. The edge stays Heuristic.
+                        var handlerName = handlerExpression switch
+                        {
+                            IdentifierNameSyntax id => id.Identifier.Text,
+                            MemberAccessExpressionSyntax ma => ma.Name.Identifier.Text,
+                            _ => null,
+                        };
+                        var candidates = handlerName is null || enclosingMethod?.ContainingType is null
+                            ? []
+                            : enclosingMethod.ContainingType.GetMembers(handlerName).OfType<IMethodSymbol>()
+                                .Where(m => IsDeclared(m) && m.MethodKind == MethodKind.Ordinary).ToList();
+                        handlerSymbol = candidates.Count == 1 ? candidates[0] : null;
+                        viaNameFallback = handlerSymbol is not null;
+                    }
+                    if (handlerSymbol is { } resolved && IsDeclared(resolved))
+                    {
+                        from = ResolveNodeId(resolved);
+                        if (viaNameFallback && from is not null)
+                        {
+                            confidence = Confidence.Heuristic;
+                            edgeFacets[Facet.HttpHandler] = "name-fallback";
+                        }
+                    }
+                    if (from is null && enclosingMethod is { } enclosing && IsDeclared(enclosing))
+                    {
+                        from = ResolveNodeId(enclosing);
+                        if (from is not null)
+                        {
+                            if (handlerExpression is AnonymousFunctionExpressionSyntax)
+                            {
+                                edgeFacets[Facet.HttpHandler] = "lambda";
+                            }
+                            else
+                            {
+                                confidence = Confidence.Heuristic;
+                                edgeFacets[Facet.HttpHandler] = "unresolved";
+                            }
+                        }
+                    }
+                    EmitEndpointCore(c.Project, from, verb, template, invocation, confidence, edgeFacets);
+                }
+            }
         }
 
         private static bool HasLoneSurrogate(string text) => ReplaceLoneSurrogates(text) != text;
