@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The Node toolchain folder holds node_modules (thousands of files): keep it out of every default item glob. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);node\node_modules\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CodeAtlas.Core\CodeAtlas.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CodeAtlas.Analyzers.Frontend.Tests" />
+  </ItemGroup>
+
+  <!-- Node scripts are copied beside the assembly under node/. Wildcards: the build works while no script exists. -->
+  <ItemGroup>
+    <Content Include="node\analyze*.mjs" Link="node\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node\lib\**\*.mjs" Link="node\lib\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

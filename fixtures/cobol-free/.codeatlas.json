@@ -1,0 +1,26 @@
+{
+  "analyzers": {
+    "cobol": {
+      "sourceFormat": "free",
+      "copybookPaths": [
+        "lib"
+      ],
+      "copybookExtensions": [
+        ".cob"
+      ],
+      "reservedWords": {
+        "remove": [
+          "TIMEOUT"
+        ]
+      },
+      "overrides": [
+        {
+          "paths": [
+            "legacy/**"
+          ],
+          "sourceFormat": "fixed"
+        }
+      ]
+    }
+  }
+}

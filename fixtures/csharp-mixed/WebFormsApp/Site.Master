@@ -1,0 +1,2 @@
+<%@ Master Language="C#" AutoEventWireup="true" CodeBehind="Site.Master.cs" Inherits="WebFormsApp.SiteMaster" %>
+<html><body><asp:ContentPlaceHolder ID="MainContent" runat="server" /></body></html>

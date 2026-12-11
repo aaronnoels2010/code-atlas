@@ -1,0 +1,391 @@
+using System.Security.Cryptography;
+using System.Text;
+using CodeAtlas.Analyzers.Cobol;
+using CodeAtlas.Analyzers.CSharp;
+using CodeAtlas.Analyzers.Frontend;
+using CodeAtlas.Analyzers.Web;
+using CodeAtlas.Core;
+using CodeAtlas.Isolation;
+using CodeAtlas.Linkers;
+using CodeAtlas.Mcp;
+using CodeAtlas.Scanner;
+
+namespace CodeAtlas.Cli;
+
+/// <summary>The analyzers and linkers <c>scan</c> runs. Internal test seam; the public entry points use <see cref="Default"/>.</summary>
+internal sealed record ScanPipeline(IReadOnlyList<IAnalyzer> Analyzers, IReadOnlyList<ILinker> Linkers)
+{
+    public static ScanPipeline Default => new([new CSharpAnalyzer(), new WebFormsAnalyzer(), new JsHttpAnalyzer(), new FrontendAnalyzer(), new CobolAnalyzer()], [new HttpRouteLinker()]);
+}
+
+public static class CliApp
+{
+    private const int Ok = 0, Failure = 1, UsageError = 2, Cancelled = 130;
+    private const string SnapshotEnvironmentVariable = "CODEATLAS_SNAPSHOT";
+
+    /// <summary>How isolated scans start a worker. Internal seam: under a test host the current process is not the CLI.</summary>
+    internal static Func<WorkerLauncher> WorkerLauncherFactory { get; set; } = WorkerLauncher.ForCurrentProcess;
+
+    public static Task<int> RunAsync(string[] args, TextReader stdin, TextWriter stdout, TextWriter stderr, CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment = null) =>
+        RunCoreAsync(args, new TextReaderStream(stdin), new TextWriterStream(stdout), stdout, stderr, ct, environment, null);
+
+    internal static Task<int> RunAsync(string[] args, TextReader stdin, TextWriter stdout, TextWriter stderr, ScanPipeline pipeline, CancellationToken ct) =>
+        RunCoreAsync(args, new TextReaderStream(stdin), new TextWriterStream(stdout), stdout, stderr, ct, null, pipeline);
+
+    public static Task<int> RunAsync(string[] args, Stream stdin, Stream stdout, TextWriter stderr, CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        var text = new StreamWriter(stdout, new System.Text.UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        return RunCoreAsync(args, stdin, stdout, text, stderr, ct, environment, null);
+    }
+
+    private static async Task<int> RunCoreAsync(string[] args, Stream stdin, Stream stdoutStream, TextWriter stdout, TextWriter stderr,
+        CancellationToken ct, IReadOnlyDictionary<string, string?>? environment, ScanPipeline? pipeline)
+    {
+        if (ct.IsCancellationRequested) return Cancelled;
+        if (args.Length == 0)
+        {
+            stderr.WriteLine(CliTexts.Usage);
+            return UsageError;
+        }
+
+        if (args[0] == WorkerLauncher.WorkerArgument)
+            return args.Length == 2 ? WorkerMain(args[1], stdin, stdoutStream, stderr, ct) : UsageError;
+
+        var command = args[0];
+        if (command is not ("scan" or "search" or "callers" or "callees" or "diff" or "mcp"))
+        {
+            stderr.WriteLine(CliTexts.UnknownCommand(command));
+            stderr.WriteLine(CliTexts.Usage);
+            return UsageError;
+        }
+
+        if (command == "diff")
+        {
+            if (!TryParseDiff(args[1..], stderr, out var a, out var b, out var ignoreMoves)) return UsageError;
+            return Diff(a, b, ignoreMoves, stdout, stderr);
+        }
+
+        var positionalName = command switch { "scan" => "<repo>", "mcp" => null, "search" => "<text>", _ => "<symbol>" };
+        var scanOptions = ScanFlags.Default;
+        var rest = args[1..];
+        if (command == "scan" && !TryParseScanFlags(ref rest, stderr, out scanOptions)) return UsageError;
+        var optionName = command == "scan" ? "--out" : "--snapshot";
+        var fallback = command == "mcp" ? Lookup(environment, SnapshotEnvironmentVariable) : null;
+        if (!TryParse(rest, command, positionalName, optionName, fallback, stderr, out var positional, out var option))
+            return UsageError;
+
+        try
+        {
+            return command switch
+            {
+                "scan" => Scan(positional!, option, ResolvePipeline(pipeline, scanOptions), stdout, stderr, ct),
+                "mcp" => await Mcp(option, stdin, stdoutStream, ct),
+                _ => Query(command, positional!, option, stdout, stderr),
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Cancelled;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            stderr.WriteLine(CliTexts.ScanFailed(e.Message));
+            return Failure;
+        }
+    }
+
+    private sealed record ScanFlags(bool InProcess, int DeadlineSeconds)
+    {
+        public static ScanFlags Default { get; } = new(false, DefaultDeadlineSeconds);
+    }
+
+    private const int DefaultDeadlineSeconds = 300, MaxDeadlineSeconds = 86400;
+
+    private static int WorkerMain(string analyzerId, Stream stdin, Stream stdout, TextWriter stderr, CancellationToken ct) =>
+        WorkerHost.Run(analyzerId, ScanPipeline.Default.Analyzers, stdin, stdout, stderr, ct);
+
+    /// <summary>The internal test seam keeps its analyzers as given. The default pipeline runs each analyzer in a worker process unless <c>--in-process</c>.</summary>
+    private static ScanPipeline ResolvePipeline(ScanPipeline? seam, ScanFlags flags)
+    {
+        if (seam is not null) return seam;
+        var pipeline = ScanPipeline.Default;
+        if (flags.InProcess) return pipeline;
+        var launcher = WorkerLauncherFactory();
+        var options = new IsolationOptions(TimeSpan.FromSeconds(flags.DeadlineSeconds));
+        return pipeline with { Analyzers = pipeline.Analyzers.Select(a => (IAnalyzer)new ProcessAnalyzer(a, launcher, options)).ToList() };
+    }
+
+    private static bool TryParseScanFlags(ref string[] rest, TextWriter stderr, out ScanFlags flags)
+    {
+        flags = ScanFlags.Default;
+        var inProcess = false;
+        var deadlineGiven = false;
+        var deadline = DefaultDeadlineSeconds;
+        List<string> remaining = [];
+        for (var i = 0; i < rest.Length; i++)
+        {
+            if (rest[i] == CliTexts.InProcessOption) inProcess = true;
+            else if (rest[i] == CliTexts.DeadlineOption)
+            {
+                if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument("scan", CliTexts.DeadlineOption + " <seconds>")); return false; }
+                var text = rest[++i];
+                deadlineGiven = true;
+                if (!int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out deadline)
+                    || deadline is < 1 or > MaxDeadlineSeconds)
+                {
+                    stderr.WriteLine(CliTexts.InvalidDeadline(text, MaxDeadlineSeconds));
+                    return false;
+                }
+            }
+            else remaining.Add(rest[i]);
+        }
+        if (inProcess && deadlineGiven) { stderr.WriteLine(CliTexts.DeadlineWithInProcess); return false; }
+        rest = remaining.ToArray();
+        flags = new ScanFlags(inProcess, deadline);
+        return true;
+    }
+
+    private static string? Lookup(IReadOnlyDictionary<string, string?>? environment, string name)
+    {
+        var value = environment is null ? Environment.GetEnvironmentVariable(name) : environment.GetValueOrDefault(name);
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    private static bool TryParse(string[] rest, string command, string? positionalName, string optionName, string? optionFallback, TextWriter stderr,
+        out string? positional, out string option)
+    {
+        positional = null;
+        option = "";
+        string? optionValue = null;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            if (rest[i] == optionName)
+            {
+                if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument(command, optionName + " <dir>")); return false; }
+                optionValue = rest[++i];
+            }
+            else if (IsOption(rest[i])) { stderr.WriteLine(CliTexts.UnknownOption(command, rest[i])); return false; }
+            else if (positional is null && positionalName is not null) positional = rest[i];
+            else { stderr.WriteLine(CliTexts.UnknownOption(command, rest[i])); return false; }
+        }
+        if (positionalName is not null && positional is null) { stderr.WriteLine(CliTexts.MissingArgument(command, positionalName)); return false; }
+        optionValue ??= optionFallback;
+        if (optionValue is null) { stderr.WriteLine(CliTexts.MissingArgument(command, optionName + " <dir>")); return false; }
+        option = optionValue;
+        return true;
+    }
+
+    private static bool IsOption(string token) => token.Length > 1 && token[0] == '-';
+
+    private static bool TryParseDiff(string[] rest, TextWriter stderr, out string a, out string b, out bool ignoreMoves)
+    {
+        const string command = "diff";
+        a = b = "";
+        ignoreMoves = false;
+        List<string> positionals = [];
+        foreach (var arg in rest)
+        {
+            if (arg == CliTexts.IgnoreMovesOption) ignoreMoves = true;
+            else if (IsOption(arg) || positionals.Count == 2) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+            else positionals.Add(arg);
+        }
+        if (positionals.Count < 2) { stderr.WriteLine(CliTexts.DiffNeedsTwoSnapshots(command)); return false; }
+        (a, b) = (positionals[0], positionals[1]);
+        return true;
+    }
+
+    private static int Diff(string pathA, string pathB, bool ignoreMoves, TextWriter stdout, TextWriter stderr)
+    {
+        Graph before, after;
+        var current = pathA;
+        try
+        {
+            before = SnapshotReader.Read(current).Graph;
+            current = pathB;
+            after = SnapshotReader.Read(current).Graph;
+        }
+        catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(CliTexts.SnapshotUnreadable(current, e.Message));
+            return Failure;
+        }
+
+        var d = SnapshotDiff.Compare(before, after);
+        if (d.IsEmpty(ignoreMoves)) return Ok;
+        foreach (var id in d.AddedNodes) stdout.WriteLine($"+ node {id}");
+        foreach (var id in d.RemovedNodes) stdout.WriteLine($"- node {id}");
+        foreach (var c in d.ChangedNodes) stdout.WriteLine($"~ node {c.Id} {string.Join(',', c.Fields)}");
+        if (!ignoreMoves) foreach (var id in d.MovedNodes) stdout.WriteLine($"> node {id}");
+        foreach (var e in d.AddedEdges) stdout.WriteLine($"+ edge {e.From} {e.Kind} {e.To}");
+        foreach (var e in d.RemovedEdges) stdout.WriteLine($"- edge {e.From} {e.Kind} {e.To}");
+        if (!ignoreMoves) foreach (var e in d.MovedEdges) stdout.WriteLine($"> edge {e.From} {e.Kind} {e.To}");
+        foreach (var x in d.AddedDiagnostics) stdout.WriteLine($"+ diag {x}");
+        foreach (var x in d.RemovedDiagnostics) stdout.WriteLine($"- diag {x}");
+        return Failure;
+    }
+
+    private static int Scan(string repo, string outDir, ScanPipeline pipeline, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+    {
+        if (!Directory.Exists(repo))
+        {
+            stderr.WriteLine(CliTexts.RepositoryNotFound(repo));
+            return Failure;
+        }
+
+        RepoConfig? config;
+        try
+        {
+            config = RepoConfig.Load(repo);
+        }
+        catch (RepoConfigException e)
+        {
+            stderr.WriteLine(CliTexts.ConfigInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+
+        var settings = AnalyzerSettings.Resolve(config, pipeline.Analyzers);
+        if (settings.Problems.Count > 0)
+        {
+            foreach (var problem in settings.Problems) stderr.WriteLine(CliTexts.ConfigInvalid(RepoConfig.CodeAnalyzerRejected, problem));
+            return UsageError;
+        }
+
+        var scan = RepositoryScanner.Scan(repo, new ScanOptions(Config: config), ct);
+        var order = new WorkOrder(Path.GetFullPath(repo), scan.Files, scan.Projects, scan.DiskPaths);
+
+        var builder = new GraphBuilder();
+        builder.Add(new GraphFragment([], [], scan.Diagnostics));
+        builder.Add(new GraphFragment([], [], settings.UnknownIds.Select(id => new Diagnostic(CliTexts.UnknownAnalyzerCode, CliTexts.UnknownAnalyzer(id), null, CliTexts.Extractor)).ToList()));
+        var versions = new SortedDictionary<string, string>(StringComparer.Ordinal) { [CliTexts.ScannerKey] = CliTexts.ScannerVersion };
+        foreach (var (analyzer, analyzerOrder) in pipeline.Analyzers.Select(a => (a, settings.OrderFor(a, order))).Where(x => x.a.CanAnalyze(x.Item2)))
+        {
+            builder.Add(analyzer.Analyze(analyzerOrder, ct));
+            versions[analyzer.Id] = analyzer.Version;
+        }
+
+        var (merged, analyzerConflicts) = builder.BuildLenient();
+        var (linked, linkerConflicts) = LinkerRunner.Run(merged, pipeline.Linkers, ct);
+        var conflicted = analyzerConflicts.Union(linkerConflicts).Order(StringComparer.Ordinal).ToList();
+        foreach (var linker in pipeline.Linkers) versions[CliTexts.LinkerKeyPrefix + linker.Id] = linker.Version;
+
+        var (graph, notes) = GraphRepair.Repair(linked);
+        var repairs = RepairDiagnostics(conflicted, notes);
+        if (repairs.Count > 0)
+        {
+            var b = new GraphBuilder();
+            b.Add(new GraphFragment(graph.Nodes, graph.Edges, graph.Diagnostics.Concat(repairs).ToList()));
+            graph = b.Build();
+        }
+
+        var issues = SchemaValidator.Validate(graph);
+        if (issues.Count > 0)
+        {
+            foreach (var issue in issues) stderr.WriteLine(CliTexts.SchemaIssue(issue.Code, issue.Subject, issue.Message));
+            return Failure;
+        }
+        var repaired = conflicted.Count + notes.Count;
+        if (repaired > 0) stderr.WriteLine(CliTexts.Repaired(repaired));
+
+        var configHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(OptionsText(settings.ApplyTo(config)))));
+        var id = SnapshotWriter.Write(graph, new SnapshotInputs(versions, configHash, null), outDir);
+
+        stderr.WriteLine(CliTexts.ScanSummary(scan.Files.Count, scan.Projects.Count, graph.Nodes.Count, graph.Edges.Count, graph.Diagnostics.Count));
+        stdout.WriteLine(id.ToString());
+        return Ok;
+    }
+
+    /// <summary>The text behind the config hash. Unchanged for no config or an empty one, so existing snapshot IDs stay the same.</summary>
+    private static string OptionsText(RepoConfig? config) =>
+        config is null || config.IsEmpty ? CliTexts.CanonicalOptions : CliTexts.CanonicalOptions + ";config=" + config.Canonical();
+
+    private const int MaxRepairDiagnostics = 100;
+
+    /// <summary>Analyzer and linker defects become diagnostics: four categories, each capped, each with one "-more" diagnostic past the cap.</summary>
+    private static List<Diagnostic> RepairDiagnostics(IReadOnlyList<string> conflicted, IReadOnlyList<RepairNote> notes)
+    {
+        var result = new List<Diagnostic>();
+        void Category(string code, string moreCode, IReadOnlyList<string> messages)
+        {
+            result.AddRange(messages.Take(MaxRepairDiagnostics).Select(m => new Diagnostic(code, m, null, CliTexts.Extractor)));
+            if (messages.Count > MaxRepairDiagnostics)
+                result.Add(new Diagnostic(moreCode, CliTexts.RepairsMore(messages.Count - MaxRepairDiagnostics), null, CliTexts.Extractor));
+        }
+
+        IReadOnlyList<string> Of(string kind) => notes.Where(n => n.Kind == kind).Select(n => CliTexts.RepairNoteMessage(n.Code, n.Subject, n.Message)).ToList();
+        Category(CliTexts.DanglingEdgeCode, CliTexts.DanglingEdgeMoreCode, notes.Where(n => n.Kind == "dangling-edge").Select(n => CliTexts.DanglingEdgeDropped(n.Subject, n.Message)).ToList());
+        Category(CliTexts.ElementDroppedCode, CliTexts.ElementDroppedMoreCode, Of("element-dropped"));
+        Category(CliTexts.ElementRepairedCode, CliTexts.ElementRepairedMoreCode, Of("element-repaired"));
+        Category(CliTexts.NodeConflictCode, CliTexts.NodeConflictMoreCode, conflicted.Select(CliTexts.NodeConflict).ToList());
+        return result;
+    }
+
+    private static int Query(string command, string text, string snapshotDir, TextWriter stdout, TextWriter stderr)
+    {
+        IGraphQuery query;
+        try
+        {
+            query = new InMemoryGraphQuery(SnapshotReader.Read(snapshotDir).Graph);
+        }
+        catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(CliTexts.SnapshotUnreadable(snapshotDir, e.Message));
+            return Failure;
+        }
+
+        if (command == "search")
+        {
+            var hits = query.Search(text);
+            if (hits.Count == 0)
+            {
+                stderr.WriteLine(CliTexts.NoSearchResults(text));
+                return Failure;
+            }
+            foreach (var n in hits) stdout.WriteLine(n.Id);
+            return Ok;
+        }
+
+        var matches = SymbolResolver.Resolve(query, text);
+        if (matches.Count == 0)
+        {
+            stderr.WriteLine(CliTexts.NoSymbolFound(text));
+            return Failure;
+        }
+        if (matches.Count > 1)
+        {
+            stderr.WriteLine(CliTexts.Ambiguous(text, matches.Count));
+            foreach (var n in matches) stdout.WriteLine(n.Id);
+            return UsageError;
+        }
+
+        var id = matches[0].Id;
+        var callers = command == "callers";
+        var lines = (callers ? query.Callers(id) : query.Callees(id))
+            .Select(e => (Other: callers ? e.From : e.To, e.Confidence, e.Span))
+            .OrderBy(x => x.Other, StringComparer.Ordinal)
+            .ThenBy(x => x.Span?.FilePath, StringComparer.Ordinal)
+            .ThenBy(x => x.Span?.StartLine)
+            .Select(x => $"{x.Confidence}\t{x.Other}\t{(x.Span is null ? CliTexts.NoLocation : $"{x.Span.FilePath}:{x.Span.StartLine}")}")
+            .Distinct(StringComparer.Ordinal);
+        foreach (var line in lines) stdout.WriteLine(line);
+        return Ok;
+    }
+
+    private static async Task<int> Mcp(string snapshotDir, Stream input, Stream output, CancellationToken ct)
+    {
+        // A console stdin read cannot be cancelled, so race the server against the token.
+        var server = McpQueryServer.RunAsync(input, output, snapshotDir, ct);
+        var cancelled = new TaskCompletionSource();
+        await using (ct.Register(() => cancelled.TrySetResult()))
+        {
+            if (await Task.WhenAny(server, cancelled.Task) == server)
+            {
+                await server;
+                return ct.IsCancellationRequested ? Cancelled : Ok;
+            }
+        }
+        _ = server.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        return Cancelled;
+    }
+}

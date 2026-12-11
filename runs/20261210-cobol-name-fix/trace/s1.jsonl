@@ -1,0 +1,4 @@
+{"v":1,"ts":"2026-12-10T14:47:58Z","seq":1,"actor":"writer","model":"claude-sonnet-5-5","harness":"claude-code","phase":"intake","slice":null,"event":"start","summary":"start of s1","outcome":"info"}
+{"v":1,"ts":"2026-12-10T14:51:22Z","seq":2,"actor":"writer","model":"claude-sonnet-5-5","harness":"claude-code","phase":"build","slice":null,"event":"end","summary":"F1 and F2 fixed with TDD; build 0 warnings; 2110 tests pass","outcome":"pass"}
+{"v":1,"ts":"2026-12-10T15:07:38Z","seq":3,"actor":"writer","model":"claude-sonnet-5-5","harness":"claude-code","phase":"build","slice":null,"event":"end","summary":"fix round 1: linear SOFT rule, exact id-cut flag, tests, docs","outcome":"pass"}
+{"v":1,"ts":"2026-12-10T15:39:57Z","seq":4,"actor":"writer","model":"claude-sonnet-5-5","harness":"claude-code","phase":"build","slice":null,"event":"end","summary":"fix round 2: C1 SOFT rule, tests, docs","outcome":"pass"}

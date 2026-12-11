@@ -1,0 +1,14 @@
+{
+  "name": "codeatlas-frontend-analyzer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Node side of the CodeAtlas frontend analyzer (TypeScript compiler API and Vue SFC parser).",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@vue/compiler-sfc": "3.5.47",
+    "typescript": "5.9.3"
+  }
+}

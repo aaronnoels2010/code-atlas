@@ -1,0 +1,56 @@
+// Repo map for CodeAtlas (.NET 10 solution plus one Node toolchain).
+// Patterns are JavaScript RegExp source strings, applied to one line at a time.
+// Group 1 is the row label.
+{
+  "map": ".repo-map",
+  "code": ["src/**/*.{cs,mjs}", "src/**/*.csproj", "fixtures/*/README.md"],
+  "ignore": [
+    "**/obj/**",
+    "**/bin/**",
+    "**/node_modules/**",
+    "tests/**",
+    "runs/**",
+    ".remember/**"
+  ],
+  "cap": { "pages": 8, "rows": 200, "aiFiles": 200 },
+  "facets": {
+    "projects": {
+      "glob": "src/*/*.csproj"
+    },
+    "analyzers": {
+      "glob": "src/**/*.cs",
+      "pattern": "class (\\w+)\\s*:\\s*(?:IAnalyzer|IConfigurableAnalyzer)\\b"
+    },
+    "linkers": {
+      "glob": "src/**/*.cs",
+      "pattern": "class (\\w+)\\s*:\\s*ILinker\\b"
+    },
+    "mcp-tools": {
+      "glob": "src/CodeAtlas.Mcp/McpQueryServer.cs",
+      "pattern": "^\\s*Tool\\(\"(\\w+)\""
+    },
+    "diagnostics": {
+      "glob": "src/**/*Texts.cs",
+      "pattern": "\"((?:UCG|CFG)[0-9]{3}|frontend\\.[a-z-]+)\""
+    },
+    "cobol-diagnostics": {
+      "glob": "src/CodeAtlas.Analyzers.Cobol/**/*Texts.cs",
+      "pattern": "\"(cobol\\.[a-z-]+)\""
+    },
+    "schema-rules": {
+      "glob": "src/CodeAtlas.Core/SchemaValidator.cs",
+      "pattern": "new\\(\"(UCG[0-9]{3})\""
+    },
+    "fixtures": {
+      "glob": "fixtures/*/README.md",
+      "pattern": "^# (.+)$"
+    }
+  },
+  "synonyms": {
+    "callers": ["callees", "call graph", "who calls"],
+    "snapshot": ["ucg", "graph.jsonl", "manifest", "snapshot id"],
+    "analyzer": ["extractor", "parser", "IAnalyzer"],
+    "isolation": ["child process", "worker", "deadline", "sandbox"],
+    "config": [".codeatlas.json", "RepoConfig", "settings"]
+  }
+}
