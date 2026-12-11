@@ -99,13 +99,13 @@ internal sealed class CobolScanner(PhaseContext ctx, ExpandedSource source)
     /// (EBCDIC conversions end lines with NEL, listings use form feed), but <see cref="CobolText"/> replaces them (they are not line breaks in this
     /// analyzer). U+001C to U+001F are NOT white space in .NET: they are plain strays.
     /// </summary>
-    private static bool IsSoft(char c) => c is '\u0085' or '\u2028' or '\u2029' or '\u000B' or '\u000C';
+    internal static bool IsSoft(char c) => c is '\u0085' or '\u2028' or '\u2029' or '\u000B' or '\u000C';
 
     /// <summary>
     /// A character that <see cref="CobolText"/> replaces (control, C1, bidi control, lone surrogate) or U+FFFD. U+FFFD is not replaced, but the byte decoder
     /// writes it for an invalid byte, so a name with invalid bytes would be cut there like a name with a control character.
     /// </summary>
-    private static bool IsStray(string text, int i) => text[i] == '\uFFFD' || CobolText.IsBadAt(text, i);
+    internal static bool IsStray(string text, int i) => text[i] == '\uFFFD' || CobolText.IsBadAt(text, i);
 
     /// <summary>
     /// Word rule (clarification C1; one look at each character). A character continues a word when it is a letter, digit, '-' or '_', or a stray that is

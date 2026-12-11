@@ -45,6 +45,11 @@ public class CobolE2EHostileSourceTests(HostileCli cli) : IClassFixture<HostileC
             ("h/sep-u2029.cbl", U(Prog("SEP\u2029NAME"))),
             ("h/sep-edge.cbl", U(Prog("EDGE\u2028"))),
             ("h/stray-edge.cbl", U(Prog("EDGE\u0001"))),
+            ("h/exec-sql-stray.cbl", U(Prog("EXSQLP", "    EXEC SQL SELECT A FROM TAB\u0001LE END-EXEC."))),
+            ("h/exec-cics-stray.cbl", U(Prog("EXCICSP", "    EXEC CICS LINK PROGRAM(PRO\u0001GRAM) END-EXEC."))),
+            ("h/exec-sql-soft.cbl", U(Prog("EXSOFTP", "    EXEC SQL SELECT A FROM TAB\u2028LE END-EXEC."))),
+            ("h/exec-cics-start.cbl", U(Prog("EXSTARTP", "    EXEC CICS LINK PROGRAM(\u0001PROG) END-EXEC."))),
+            ("h/exec-soft-edge.cbl", U(Prog("EXEDGEP", "    EXEC SQL SELECT A FROM EDGE\u000C. END-EXEC\u000C.", "    PERFORM NEXT-PARA.", "NEXT-PARA.", "    EXIT."))),
             ("h/long-name.cbl", U(">>SOURCE FORMAT FREE\nIDENTIFICATION DIVISION.\nPROGRAM-ID. LONGP.\nPROCEDURE DIVISION.\n" + new string('Z', 3000) + ".\n    GOBACK.\n")),
         ];
     }
@@ -95,6 +100,17 @@ public class CobolE2EHostileSourceTests(HostileCli cli) : IClassFixture<HostileC
         soft.True(dropped.Count == 1, $"[long-name.cbl] expected ONE cobol.element-dropped, saw {dropped.Count}");
         soft.True(dropped.All(d => !d.Message.Contains("ZZZZ", StringComparison.Ordinal) && d.Message.Contains("512", StringComparison.Ordinal)), "[long-name.cbl] diagnostic message holds the name or does not name the cap");
         soft.True(!g.Diagnostics.Any(d => d.Code == "cobol.element-dropped" && d.Span is { FilePath: "h/control-names.cbl" or "h/sep-u2028.cbl" or "h/sep-u2029.cbl" or "h/sep-edge.cbl" or "h/stray-edge.cbl" }), "[names] a cleaned-only name gave a diagnostic (assumption A2: it must not)");
+        // B1: EXEC SQL / EXEC CICS names keep the whole name at a stray, cleaned, with the hash suffix; no cut name.
+        soft.True(cobol.Any(n => n.Name == "TAB" + R + "LE" && System.Text.RegularExpressions.Regex.IsMatch(n.Id, "^ext::sql:table:TAB\uFFFDLE~[0-9a-f]{8}$")), "[exec-sql-stray.cbl] table name is not the whole cleaned name; saw: " + Describe(g, "exec-sql-stray"));
+        soft.True(cobol.Any(n => n.Name == "PRO" + R + "GRAM" && System.Text.RegularExpressions.Regex.IsMatch(n.Id, "~[0-9a-f]{8}$")), "[exec-cics-stray.cbl] program name is not the whole cleaned name; saw: " + Describe(g, "exec-cics-stray"));
+        soft.True(g.Edges.Any(e => e.Extractor == "cobol" && e.Kind == "calls" && e.From == "cobol::h/exec-cics-stray.cbl#EXCICSP/P:MAIN-PARA" && e.To.Contains("PRO" + R + "GRAM~", StringComparison.Ordinal)), "[exec-cics-stray.cbl] no calls edge to the cleaned program");
+        soft.True(cobol.Any(n => n.Name == R + "PROG" && System.Text.RegularExpressions.Regex.IsMatch(n.Id, "~[0-9a-f]{8}$")), "[exec-cics-start.cbl] program name with a stray at the start is not the whole cleaned name; saw: " + Describe(g, "exec-cics-start"));
+        soft.True(HasNode(g, "ext::sql:table:EDGE"), "[exec-soft-edge.cbl] a SOFT at the edge of an EXEC word must be white space (plain table EDGE); saw: " + Describe(g, "exec-soft-edge"));
+        soft.True(g.Edges.Any(e => e.Extractor == "cobol" && e.Kind == "calls" && e.From == "cobol::h/exec-soft-edge.cbl#EXEDGEP/P:MAIN-PARA" && e.To == "cobol::h/exec-soft-edge.cbl#EXEDGEP/P:NEXT-PARA"), "[exec-soft-edge.cbl] END-EXEC<FF>. did not close the block or the following facts are lost");
+        soft.True(!g.Diagnostics.Any(d => d.Code == "cobol.exec-unterminated" && d.Span is { FilePath: "h/exec-soft-edge.cbl" }), "[exec-soft-edge.cbl] an exec-unterminated diagnostic exists");
+        foreach (var cut in new[] { "TAB", "PRO", "GRAM", "PROG" })
+            soft.True(!cobol.Any(n => n.Name == cut), $"[exec] a node with the cut name {cut} exists: " + string.Join(" | ", cobol.Where(n => n.Name == cut).Select(n => n.Kind + " " + n.Id)));
+        soft.True(!g.Diagnostics.Any(d => d.Code == "cobol.element-dropped" && d.Span is { FilePath: "h/exec-sql-stray.cbl" or "h/exec-cics-stray.cbl" or "h/exec-sql-soft.cbl" or "h/exec-cics-start.cbl" or "h/exec-soft-edge.cbl" }), "[exec] a cleaned-only EXEC name gave a diagnostic (assumption A2: it must not)");
         soft.Done();
     }
 }

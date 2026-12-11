@@ -419,4 +419,113 @@ public sealed class NameCleaningTests
         var diag = Assert.Single(d.ToList(), x => x.Code == Drop);
         Assert.DoesNotContain("EEEE", diag.Message);
     }
+
+    // ---------- EXEC SQL / EXEC CICS names (B1, run 20261211-cobol-exec-names-fix)
+
+    private static Node External(GraphFragment f, string name) =>
+        Assert.Single(f.Nodes, n => n.Kind == NodeKinds.External && n.Name == name);
+
+    [Fact]
+    public void AnExecSqlTableWithAHardStrayInTheMiddleKeepsTheWholeCleanedName()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC SQL SELECT A FROM TAB" + C(0x0001) + "LE END-EXEC.", "    GOBACK.")));
+        var table = External(f, "TAB" + Fffd + "LE");
+        Assert.Matches(Hash, table.Id);
+        Assert.DoesNotContain(f.Nodes, n => n.Name == "TAB");
+        Assert.Contains(f.Edges, e => e.Kind == EdgeKinds.References && e.From == "cobol::a.cbl#P1/P:MAIN-PARA" && e.To == table.Id);
+        Assert.DoesNotContain(d.ToList(), x => x.Code == Drop);
+    }
+
+    [Fact]
+    public void AnExecCicsProgramWithAHardStrayInTheMiddleKeepsTheWholeCleanedNameAndTheCallEdge()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC CICS LINK PROGRAM(PRO" + C(0x0001) + "GRAM) END-EXEC.", "    GOBACK.")));
+        var program = External(f, "PRO" + Fffd + "GRAM");
+        Assert.Matches(Hash, program.Id);
+        Assert.Contains(f.Edges, e => e.Kind == EdgeKinds.Calls && e.From == "cobol::a.cbl#P1/P:MAIN-PARA" && e.To == program.Id);
+        Assert.DoesNotContain(f.Nodes, n => n.Name is "PRO" or "GRAM");
+        Assert.DoesNotContain(d.ToList(), x => x.Code == Drop);
+    }
+
+    [Fact]
+    public void AnExecSqlTableWithASoftBetweenNameCharactersKeepsTheWholeCleanedName()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC SQL SELECT A FROM TAB" + C(0x2028) + "LE END-EXEC.", "    GOBACK.")));
+        var table = External(f, "TAB" + Fffd + "LE");
+        Assert.Matches(Hash, table.Id);
+        Assert.DoesNotContain(f.Nodes, n => n.Name == "TAB");
+        Assert.DoesNotContain(d.ToList(), x => x.Code == Drop);
+    }
+
+    [Fact]
+    public void ASoftAtTheEdgeOfAnExecWordIsWhiteSpaceAndTheBlockStillCloses()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC SQL SELECT A FROM TAB" + C(0x000C) + ". END-EXEC.", "    GOBACK.")));
+        var table = External(f, "TAB");
+        Assert.Equal("ext::sql:table:TAB", table.Id);
+        Assert.DoesNotContain(d.ToList(), x => x.Code is Drop or "cobol.exec-unterminated");
+
+        var (f2, d2) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC SQL SELECT A FROM TAB END-EXEC" + C(0x000C) + ".", "    PERFORM NEXT-PARA.", "    GOBACK.", "NEXT-PARA.", "    EXIT.")));
+        Assert.Equal("ext::sql:table:TAB", External(f2, "TAB").Id);
+        Assert.DoesNotContain(d2.ToList(), x => x.Code == "cobol.exec-unterminated");
+        Assert.Contains(f2.Edges, e => e.Kind == EdgeKinds.Calls && e.From == "cobol::a.cbl#P1/P:MAIN-PARA" && e.To == "cobol::a.cbl#P1/P:NEXT-PARA");
+    }
+
+    [Fact]
+    public void AnExecCicsProgramWithAHardStrayAtTheStartKeepsTheWholeCleanedName()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC CICS LINK PROGRAM(" + C(0x0001) + "PROG) END-EXEC.", "    GOBACK.")));
+        var program = External(f, Fffd + "PROG");
+        Assert.Matches(Hash, program.Id);
+        Assert.Contains(f.Edges, e => e.Kind == EdgeKinds.Calls && e.From == "cobol::a.cbl#P1/P:MAIN-PARA" && e.To == program.Id);
+        Assert.DoesNotContain(f.Nodes, n => n.Name == "PROG");
+        Assert.DoesNotContain(d.ToList(), x => x.Code == Drop);
+    }
+
+    [Fact]
+    public void AnExecSqlTableWithAHardStrayAtTheStartKeepsTheWholeCleanedName()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC SQL SELECT A FROM " + C(0x0001) + "TAB END-EXEC.", "    GOBACK.")));
+        var table = External(f, Fffd + "TAB");
+        Assert.Matches(Hash, table.Id);
+        Assert.DoesNotContain(f.Nodes, n => n.Name == "TAB");
+        Assert.Contains(f.Edges, e => e.Kind == EdgeKinds.References && e.From == "cobol::a.cbl#P1/P:MAIN-PARA" && e.To == table.Id);
+        Assert.DoesNotContain(d.ToList(), x => x.Code == Drop);
+    }
+
+    [Fact]
+    public void AnExecSqlTableWithAHardStrayAtTheEndKeepsTheWholeCleanedName()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC SQL SELECT A FROM TAB" + C(0x0001) + " END-EXEC.", "    GOBACK.")));
+        var table = External(f, "TAB" + Fffd);
+        Assert.Matches(Hash, table.Id);
+        Assert.DoesNotContain(f.Nodes, n => n.Name == "TAB");
+        Assert.DoesNotContain(d.ToList(), x => x.Code == Drop);
+    }
+
+    [Fact]
+    public void AnExecCicsProgramWithAHardStrayAtTheEndKeepsTheWholeCleanedName()
+    {
+        var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC CICS LINK PROGRAM(PROG" + C(0x0001) + ") END-EXEC.", "    GOBACK.")));
+        var program = External(f, "PROG" + Fffd);
+        Assert.Matches(Hash, program.Id);
+        Assert.Contains(f.Edges, e => e.Kind == EdgeKinds.Calls && e.From == "cobol::a.cbl#P1/P:MAIN-PARA" && e.To == program.Id);
+        Assert.DoesNotContain(f.Nodes, n => n.Name == "PROG");
+        Assert.DoesNotContain(d.ToList(), x => x.Code == Drop);
+    }
+
+    [Fact]
+    public void ALongSoftRunInsideAnExecTableNameIsLinearAndCutAtTheNameCapWithOneDiagnostic()
+    {
+        var run = new string((char)0x2028, 200_000);
+        MustFinishWithin(TimeSpan.FromSeconds(5), () =>
+        {
+            var (f, d) = SyntaxKit.Pipeline(null, ("a.cbl", Free("    EXEC SQL SELECT A FROM A" + run + "B END-EXEC.", "    GOBACK.")));
+            var table = Assert.Single(f.Nodes, n => n.Kind == NodeKinds.External);
+            Assert.Equal(512, table.Name.Length);
+            Assert.Equal("A", table.Name[..1]);
+            Assert.Matches(Hash, table.Id);
+            Assert.Single(d.ToList(), x => x.Code == Drop);
+        });
+    }
 }

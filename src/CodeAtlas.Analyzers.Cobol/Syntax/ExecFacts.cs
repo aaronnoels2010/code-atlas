@@ -50,11 +50,24 @@ internal static class ExecFacts
                 tokens.Add(new ExecToken(ExecToken.Literal, sb.ToString()));
                 continue;
             }
-            if (IsStart(c))
+            if (IsStart(c) || IsHardStray(raw, i))
             {
                 var s = i;
                 i++;
-                while (i < raw.Length && (IsPart(raw[i]) || (raw[i] == '.' && i + 1 < raw.Length && IsStart(raw[i + 1])))) i++;
+                while (i < raw.Length)
+                {
+                    if (CobolScanner.IsSoft(raw[i]))
+                    {
+                        var e = i + 1;
+                        while (e < raw.Length && CobolScanner.IsSoft(raw[e])) e++;   // the whole run is looked at once
+                        if (e >= raw.Length || !ContinuesWord(raw, e)) break;   // at the edge of the word: white space
+                        i = e;
+                        continue;
+                    }
+                    if (raw[i] == '.' && i + 1 < raw.Length && (IsStart(raw[i + 1]) || IsHardStray(raw, i + 1))) { i++; continue; }
+                    if (!ContinuesWord(raw, i)) break;
+                    i++;
+                }
                 tokens.Add(new ExecToken(ExecToken.Word, raw[s..i]));
                 continue;
             }
@@ -67,6 +80,12 @@ internal static class ExecFacts
     private static bool IsStart(char c) => char.IsLetterOrDigit(c) || c is '_' or '#' or '@' or '$';
 
     private static bool IsPart(char c) => IsStart(c) || c == '-';
+
+    /// <summary>A hard stray: a character <see cref="CobolScanner.IsStray"/> that is not white space. It is part of a word at the start, in the middle and at the end.</summary>
+    private static bool IsHardStray(string text, int i) => CobolScanner.IsStray(text, i) && !char.IsWhiteSpace(text[i]);
+
+    /// <summary>An EXEC word character: a letter, digit, '_', '#', '@', '$' or '-' (the ExecFacts set), or a hard stray.</summary>
+    private static bool ContinuesWord(string raw, int j) => IsPart(raw[j]) || IsHardStray(raw, j);
 
     /// <summary>The language (upper case) of an EXEC block, or null when the text has no word after EXEC.</summary>
     public static string? Language(IReadOnlyList<ExecToken> tokens) =>
@@ -125,7 +144,7 @@ internal static class ExecFacts
         while (j < t.Count)
         {
             var name = t[j];
-            if (name.Kind != ExecToken.Word || SqlStop.Contains(name.Text) || !char.IsLetter(name.Text[0]) && name.Text[0] is not ('_' or '#' or '@' or '$')) return j;
+            if (name.Kind != ExecToken.Word || SqlStop.Contains(name.Text) || (!char.IsLetter(name.Text[0]) && name.Text[0] is not ('_' or '#' or '@' or '$') && !IsHardStray(name.Text, 0))) return j;
             var table = name.Text.ToUpperInvariant();
             if (seen.Add((kind, table))) facts.Add(new SqlFact(kind, table));
             j++;
