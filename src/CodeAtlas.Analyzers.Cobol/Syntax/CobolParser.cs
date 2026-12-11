@@ -88,7 +88,7 @@ internal sealed class CobolParser
     private readonly int _n;
     private readonly HashSet<string> _keywords;
     private readonly HashSet<string> _execLanguages;
-    private readonly HashSet<string> _systemIncludes;
+    private readonly DialectProfile _profile;
     private readonly HashSet<string> _skippedExec = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<CopyReference> _copies;
     private readonly HashSet<(string, string, int)> _knownIncludes = [];
@@ -107,7 +107,7 @@ internal sealed class CobolParser
         foreach (var w in profile.ReservedWords.Add) _keywords.Add(w);
         foreach (var w in profile.ReservedWords.Remove) _keywords.Remove(w);
         _execLanguages = new HashSet<string>(profile.ExecBlocks, StringComparer.OrdinalIgnoreCase);
-        _systemIncludes = new HashSet<string>(profile.SystemIncludes, StringComparer.Ordinal);
+        _profile = profile;
         _copies = [.. ts.Copies];
         foreach (var c in ts.Copies.Where(c => c.IsSqlInclude)) _knownIncludes.Add((c.FromPath, c.Name, c.Span.StartLine));
     }
@@ -600,7 +600,7 @@ internal sealed class CobolParser
         var from = span.FilePath;
         var state = Source.SourceState.Of(_ctx);
         var found = state.Lookup(from, _ctx.Settings.Resolve(from), name);
-        if (found.Count == 0 && _systemIncludes.Contains(Up(name))) return;   // a system include (SQLCA): the DBMS supplies it, no diagnostic, no edge
+        if (found.Count == 0 && _profile.IsSystemInclude(name)) return;   // a system include (SQLCA, DFH*, CMQ*): the vendor supplies it, no diagnostic, no edge
         if (found.Count == 0 && state.IncludeDiagnosed.Add((from, span.StartLine, span.StartColumn))) _ctx.Diagnostics.Add(CobolTexts.CodeCopyMissing, string.Format(Source.SourceTexts.CopyMissing, name), span);
         _copies.Add(new CopyReference(name, from, span, found.Count == 0 ? null : found[0], true, []));
     }

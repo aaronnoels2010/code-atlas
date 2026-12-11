@@ -236,6 +236,7 @@ internal sealed class CobolEmitter(PhaseContext ctx, LinkedModel model)
                 foreach (var to in r.TargetIds)
                 {
                     if (x.Kind == "program") AddEdge(from, to, EdgeKinds.Calls, x.Span, r.Confidence, Facets(("cobol.call", x.Dynamic ? "dynamic" : "static")));
+                    else if (x.Dynamic) AddEdge(from, to, EdgeKinds.References, x.Span, r.Confidence, Facets(("cobol.cics", x.Verb), ("cobol.cics.dynamic", "true")));
                     else AddEdge(from, to, EdgeKinds.References, x.Span, r.Confidence, Facets(("cobol.cics", x.Verb)));
                 }
                 break;

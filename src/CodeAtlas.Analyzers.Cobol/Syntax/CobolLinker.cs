@@ -111,7 +111,8 @@ internal static class CobolLinker
                 if (!Usable(cics.Name)) return null;
                 return cics.Kind == "program"
                     ? ResolveCall(ctx, info.Path, byName, s, cics.Name, cics.Dynamic, true, cics.Span, Make)
-                    : Make([CobolIds.ExternalCics(cics.Kind, cics.Name)], Confidence.Exact);
+                    // A variable operand names a data item, not the file/queue/transid value: Unresolved, as for a dynamic PROGRAM.
+                    : Make([CobolIds.ExternalCics(cics.Kind, cics.Name)], cics.Dynamic ? Confidence.Unresolved : Confidence.Exact);
             default:
                 return null;
         }

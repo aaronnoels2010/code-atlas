@@ -9,8 +9,8 @@ internal sealed record ReservedWordChanges(IReadOnlyList<string> Add, IReadOnlyL
 /// <summary>
 /// One dialect as DATA. The fields mirror the JSON of <c>analyzers.cobol</c> (contract section 3). The parser reads fields only and never
 /// branches on <see cref="Name"/>. Extra data fields, which are not JSON keys: <see cref="TieFormat"/>, <see cref="HonorFormatDirective"/>,
-/// <see cref="IgnoreSetDirectives"/>, <see cref="BaseReservedWords"/> and <see cref="SystemIncludes"/>
-/// (upper case names of <c>EXEC SQL INCLUDE</c> members that the DBMS supplies: a missing one gives no diagnostic).
+/// <see cref="IgnoreSetDirectives"/>, <see cref="BaseReservedWords"/>, <see cref="SystemIncludes"/> and <see cref="SystemIncludePrefixes"/>
+/// (upper case names and name prefixes of COPY / <c>EXEC SQL INCLUDE</c> members that the vendor supplies: a missing one gives no diagnostic).
 /// </summary>
 internal sealed record DialectProfile(
     string Name,
@@ -28,4 +28,15 @@ internal sealed record DialectProfile(
     bool HonorFormatDirective,
     bool IgnoreSetDirectives,
     IReadOnlyList<string> BaseReservedWords,
-    IReadOnlyList<string> SystemIncludes);
+    IReadOnlyList<string> SystemIncludes,
+    IReadOnlyList<string> SystemIncludePrefixes)
+{
+    /// <summary>True when the upper-cased member name is a system include of this profile: an exact <see cref="SystemIncludes"/> name, or a name with a <see cref="SystemIncludePrefixes"/> prefix.</summary>
+    public bool IsSystemInclude(string name)
+    {
+        var upper = name.ToUpperInvariant();
+        return SystemIncludes.Contains(upper, StringComparer.Ordinal)
+            // An empty prefix must never match: StartsWith("") is true for every name.
+            || SystemIncludePrefixes.Any(p => p.Length > 0 && upper.StartsWith(p, StringComparison.Ordinal));
+    }
+}

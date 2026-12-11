@@ -151,7 +151,9 @@ internal static class SourcePreprocessor
             if (found.Count == 0)
             {
                 Copies.Add(new CopyReference(name, frame.Path, st.Span, null, false, recorded));
-                ctx.Diagnostics.Add(CobolTexts.CodeCopyMissing, string.Format(SourceTexts.CopyMissing, name), st.Span);
+                // A system copybook (DFH*/CMQ* in CICS-parsing profiles) is supplied by the vendor: no diagnostic, no edge. Present members were found above.
+                if (!frame.Profile.IsSystemInclude(name))
+                    ctx.Diagnostics.Add(CobolTexts.CodeCopyMissing, string.Format(SourceTexts.CopyMissing, name), st.Span);
                 return;
             }
             var path = found[0];

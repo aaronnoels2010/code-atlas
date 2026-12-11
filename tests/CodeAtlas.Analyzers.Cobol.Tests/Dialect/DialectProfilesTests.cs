@@ -44,6 +44,21 @@ public sealed class DialectProfilesTests
     public void EveryProfileNamesTheSystemSqlIncludes(string name) =>
         Assert.Equal(["SQLCA", "SQLDA"], DialectProfiles.Get(name).SystemIncludes);
 
+    [Theory]
+    [InlineData("ibm-enterprise", new string[] { "DFH", "CMQ" })]
+    [InlineData("microfocus", new string[] { "DFH", "CMQ" })]
+    [InlineData("gnucobol", new string[] { })]
+    public void SystemIncludePrefixesMatchTheCicsParsingProfiles(string name, string[] expected)
+    {
+        // Only profiles that parse EXEC CICS supply DFH*/CMQ* copybooks; gnucobol (SQL only) has none.
+        var p = DialectProfiles.Get(name);
+        Assert.Equal(expected, p.SystemIncludePrefixes);
+        Assert.Equal(name != "gnucobol", p.IsSystemInclude("DFHBMSCA"));
+        Assert.Equal(name != "gnucobol", p.IsSystemInclude("cmqodv"));
+        Assert.True(p.IsSystemInclude("SQLCA"));
+        Assert.False(p.IsSystemInclude("NOCOPY1"));
+    }
+
     [Fact]
     public void IbmEnterpriseFields()
     {

@@ -8,6 +8,6 @@ internal sealed record SqlStatement(SourceSpan Span, string Verb, string Table) 
 
 /// <summary>
 /// One fact of an EXEC CICS block. <see cref="Verb"/> is link, xctl, load, start, read, write, rewrite, delete, readq or writeq (lower case);
-/// <see cref="Kind"/> is program, file, transid or queue. <see cref="Dynamic"/> is true for a program given by a variable.
+/// <see cref="Kind"/> is program, file, transid or queue. <see cref="Dynamic"/> is true when the operand is given by a variable.
 /// </summary>
 internal sealed record CicsStatement(SourceSpan Span, string Verb, string Kind, string Name, bool Dynamic) : Statement(Span);

@@ -25,15 +25,19 @@ internal static class DialectProfiles
     private static readonly ReservedWordChanges NoChanges = new([], []);
     private static readonly FixedColumns StandardColumns = new(6, 7, 11, 72);
 
-    private static DialectProfile Make(string name, string tie, string[] copybookExtensions, string[] execBlocks, bool ignoreSet) => new(
+    // DFH*/CMQ* prefixes only in profiles that parse EXEC CICS: those toolchains supply the CICS/MQ
+    // copybooks (DFHBMSCA, CMQODV, ...), so a missing member is not a repo defect. gnucobol parses
+    // SQL only and supplies no CICS/MQ copybooks, so it has no prefixes (SQLCA/SQLDA stay in all
+    // profiles because all three parse EXEC SQL). A vendored member still resolves in every profile.
+    private static DialectProfile Make(string name, string tie, string[] copybookExtensions, string[] execBlocks, bool ignoreSet, string[] systemIncludePrefixes) => new(
         name, "auto", StandardColumns, 8, BuiltInExtensions, copybookExtensions, ["copy", "src/copybooks"], NoChanges, execBlocks, "comment", true,
-        tie, true, ignoreSet, Sorted, SystemIncludes);
+        tie, true, ignoreSet, Sorted, SystemIncludes, systemIncludePrefixes);
 
     private static readonly DialectProfile[] Table =
     [
-        Make("gnucobol", "free", [".cpy", ".copy", ""], ["SQL"], false),
-        Make(IbmEnterprise, "fixed", [".cpy", ".copy", ".cbl", ""], ["SQL", "CICS", "DLI"], false),
-        Make("microfocus", "fixed", [".cbl", ".cob"], ["SQL", "CICS"], true),
+        Make("gnucobol", "free", [".cpy", ".copy", ""], ["SQL"], false, []),
+        Make(IbmEnterprise, "fixed", [".cpy", ".copy", ".cbl", ""], ["SQL", "CICS", "DLI"], false, ["DFH", "CMQ"]),
+        Make("microfocus", "fixed", [".cbl", ".cob"], ["SQL", "CICS"], true, ["DFH", "CMQ"]),
     ];
 
     /// <summary>Profile names, ordinal sorted.</summary>

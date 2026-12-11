@@ -158,6 +158,14 @@ Status: done on 2026-12-11. Owner instruction that day: "ok start now" (first it
 - Accepted risks (recorded): `diff_snapshots` reloads and re-compares the full other snapshot per call (local stdio tool; watch at larger snapshot sizes); malformed numeric argument types fall back to defaults silently; `visited` counts hits excluding the start node; search `total` is known only on the last page.
 - Run record: `runs/20261211-mcp-tool-pack/`.
 
+## CardDemo pilot fixes F1+F2 (run 20261211-carddemo-pilot-fixes) - done
+
+Status: done on 2026-12-11. Owner instruction that day: "do 1 and 4 now" (item 1 = pilot fixes; item 4 = JCL analyzer as the following run). Level L1, local commit with this change. Evidence: build 0 warnings; `dotnet test CodeAtlas.slnx` 2,214 pass, 0 fail (Cobol 704). CardDemo re-scan on the pinned clone: snapshot `ca023efe...`, diagnostics 89 -> 27 (copy-missing 88 -> 26), `cobol.cics` edges 2 -> 38. Fixture anchors unchanged.
+- F1 fixed: a Word operand in `ExecFacts.Cics` now returns a fact for every CICS kind. Literal operands keep Exact confidence and the verb facet only. Variable FILE/QUEUE/TRANSID operands give a `references` edge with facets `cobol.cics=<verb>` + `cobol.cics.dynamic=true` and confidence Unresolved (the variable name is a data item, not the file value). PROGRAM dynamic behavior is unchanged.
+- F2 fixed: profile data carries `SystemIncludePrefixes`: `DFH` and `CMQ` for `ibm-enterprise` and `microfocus` (the CICS-parsing profiles); `gnucobol` carries none, so a missing `DFH*` member there stays a real diagnostic (pinned by test). `SQLCA`/`SQLDA` remain exact system includes in all profiles. A member present in the repo still resolves first, in both the COPY and the EXEC SQL INCLUDE paths. Empty prefixes match nothing (guard + test).
+- Reviews: spec ship-with-notes (all 7 exit tests pass; gnucobol choice judged defensible); quality ship-with-notes (test gaps: browse verbs, DATASET/QNAME variables, lowercase copy, empty prefix) — all closed in fix round 1 (+5 tests, 1 red guard case).
+- Open from the pilot, unchanged: F3 (cpy-bms config lesson), F4 (.dcl handling + diagnostic wording), F5 (JCL/BMS coverage — JCL is the next run). Run record: `runs/20261211-carddemo-pilot-fixes/`.
+
 ## Frontend analyzer `frontend-ts` (run 20261209-frontend-analyzer) - ended BLOCKED
 
 - Chosen by the user: Node plus the TypeScript compiler API (not tree-sitter, not a C# parser). Reason: real module resolution, types and `.vue` through `@vue/compiler-sfc`. Pinned: `typescript@5.9.3`, `@vue/compiler-sfc@3.5.47` (TypeScript 7 has no JS API). Candidate ADR-010; not approved.

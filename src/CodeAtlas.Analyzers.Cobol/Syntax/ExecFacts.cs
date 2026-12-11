@@ -182,7 +182,7 @@ internal static class ExecFacts
                 var name = v.Text.Trim().ToUpperInvariant();
                 return name.Length == 0 ? null : new CicsFact(verb, kind, name, false);
             }
-            if (v.Kind == ExecToken.Word && kind == "program") return new CicsFact(verb, kind, v.Text.ToUpperInvariant(), true);
+            if (v.Kind == ExecToken.Word) return new CicsFact(verb, kind, v.Text.ToUpperInvariant(), true);
             return null;
         }
         return null;

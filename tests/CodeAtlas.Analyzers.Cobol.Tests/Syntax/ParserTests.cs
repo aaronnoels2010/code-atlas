@@ -531,10 +531,12 @@ public sealed class ParserTests
     }
 
     [Fact]
-    public void CicsVariableOperandsOfFilesQueuesAndTransactionsGiveNoFactAndOtherCicsVerbsNone()
+    public void CicsVariableOperandsOfFilesQueuesAndTransactionsGiveDynamicFactsAndOtherCicsVerbsNone()
     {
-        var (_, cics) = Exec("EXEC CICS READ FILE(WS-FILE) INTO(R) END-EXEC.", "EXEC CICS SEND MAP('M') END-EXEC.", "EXEC CICS RETURN END-EXEC.");
-        Assert.Empty(cics);
+        var (_, cics) = Exec("EXEC CICS READ FILE(WS-FILE) INTO(R) END-EXEC.", "EXEC CICS WRITEQ QUEUE(WS-Q) END-EXEC.", "EXEC CICS START TRANSID(WS-T) END-EXEC.", "EXEC CICS SEND MAP('M') END-EXEC.", "EXEC CICS RETURN END-EXEC.");
+        Assert.Equal(
+            [("read", "file", "WS-FILE", true), ("writeq", "queue", "WS-Q", true), ("start", "transid", "WS-T", true)],
+            cics.Select(c => (c.Verb, c.Kind, c.Name, c.Dynamic)).ToArray());
     }
 
     [Fact]
