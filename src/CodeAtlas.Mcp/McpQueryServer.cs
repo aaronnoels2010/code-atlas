@@ -140,7 +140,8 @@ public static class McpQueryServer
     }
 
     private static readonly string[] ToolNames = ["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees",
-        "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots"];
+        "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots",
+        "list_entry_points", "trace_flow", "find_path"];
 
     private static JsonArray ToolDefinitions() =>
     [
@@ -179,6 +180,21 @@ public static class McpQueryServer
             ["otherSnapshot"] = Prop("string", McpTexts.OtherSnapshotArg), ["ignoreMoves"] = Prop("boolean", McpTexts.IgnoreMovesArg),
             ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
         }, "otherSnapshot"),
+        Tool("list_entry_points", McpTexts.ListEntryPointsDescription, new JsonObject
+        {
+            ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }),
+        Tool("trace_flow", McpTexts.TraceFlowDescription, new JsonObject
+        {
+            ["symbol"] = Prop("string", McpTexts.SymbolArg), ["maxDepth"] = Prop("integer", McpTexts.MaxDepthArg),
+            ["maxSteps"] = Prop("integer", McpTexts.MaxStepsArg),
+            ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }, "symbol"),
+        Tool("find_path", McpTexts.FindPathDescription, new JsonObject
+        {
+            ["symbol"] = Prop("string", McpTexts.SymbolArg), ["target"] = Prop("string", McpTexts.TargetArg),
+            ["maxDepth"] = Prop("integer", McpTexts.MaxDepthArg),
+        }, "symbol", "target"),
     ];
 
     private static JsonObject Prop(string type, string description) => new() { ["type"] = type, ["description"] = description };
@@ -283,6 +299,48 @@ public static class McpQueryServer
                 }
                 catch (Exception e) { return ToolError(McpTexts.SnapshotUnavailable(e.Message), null); }
                 return ToolOk(diffResult);
+            case "list_entry_points":
+                var (eLimit, eOffset) = PageArgs(args);
+                var entryPoints = FlowQueries.EntryPoints(q);
+                return ToolOk(Page(entryPoints.Skip(eOffset).Take(eLimit).Select(NodeJson), entryPoints.Count, eOffset));
+            case "trace_flow":
+                if (ResolveTarget(args, loaded, out var tTarget) is { } tError) return tError;
+                var tMaxDepth = MaxDepthArg(args);
+                var tMaxSteps = args["maxSteps"] is JsonValue tsv && tsv.TryGetValue<int>(out var tms)
+                    ? Math.Clamp(tms, 1, 1000) : 200;
+                var (tLimit, tOffset) = PageArgs(args);
+                var trace = FlowQueries.TraceFlow(q, tTarget.Id, tMaxDepth, tMaxSteps);
+                var tPartial = trace.TruncatedBySteps || trace.TruncatedByVisitedCap || trace.ReachedDepthLimit;
+                var tTotal = tPartial ? (int?)null : trace.Steps.Count;
+                var tResult = Page(
+                    trace.Steps.Skip(tOffset).Take(tLimit).Select(s => FlowStepJson(q, s.NodeId, s.Depth, s.ViaEdge, false)),
+                    tTotal, tOffset, tPartial);
+                tResult["target"] = NodeJson(tTarget);
+                tResult["maxDepth"] = tMaxDepth;
+                tResult["maxSteps"] = tMaxSteps;
+                tResult["seedFound"] = trace.SeedFound;
+                tResult["truncatedBySteps"] = trace.TruncatedBySteps;
+                tResult["truncatedByVisitedCap"] = trace.TruncatedByVisitedCap;
+                tResult["reachedDepthLimit"] = trace.ReachedDepthLimit;
+                tResult["unresolvedEdges"] = new JsonArray(trace.UnresolvedEdges.Select(EdgeGapJson).ToArray());
+                tResult["externalLeaves"] = new JsonArray(trace.ExternalLeaves.Select(id => (JsonNode)JsonValue.Create(id)!).ToArray());
+                return ToolOk(tResult);
+            case "find_path":
+                if (ResolveTarget(args, loaded, out var pFrom) is { } pError) return pError;
+                if (ResolveArg(args, "target", loaded, out var pTo) is { } pToError) return pToError;
+                var pMaxDepth = MaxDepthArg(args);
+                var path = FlowQueries.FindPath(q, pFrom.Id, pTo.Id, pMaxDepth);
+                return ToolOk(new JsonObject
+                {
+                    ["from"] = NodeJson(pFrom),
+                    ["to"] = NodeJson(pTo),
+                    ["found"] = path.Found,
+                    ["truncatedByCap"] = path.TruncatedByCap,
+                    ["reachedDepthLimit"] = path.ReachedDepthLimit,
+                    ["maxDepth"] = pMaxDepth,
+                    ["steps"] = new JsonArray(path.Steps
+                        .Select((s, i) => FlowStepJson(q, s.NodeId, i + 1, s.Edge, s.Reversed)).ToArray()),
+                });
             default:
                 throw new InvalidOperationException("Unknown tool: " + name);
         }
@@ -310,10 +368,13 @@ public static class McpQueryServer
     }
 
     /// <summary>Resolves the <c>symbol</c> argument exactly like get_callers. Returns a tool error, or null with <paramref name="target"/> set.</summary>
-    private static JsonObject? ResolveTarget(JsonObject args, Loaded loaded, out Node target)
+    private static JsonObject? ResolveTarget(JsonObject args, Loaded loaded, out Node target) =>
+        ResolveArg(args, "symbol", loaded, out target);
+
+    private static JsonObject? ResolveArg(JsonObject args, string key, Loaded loaded, out Node target)
     {
         target = null!;
-        if (Str(args, "symbol") is not { } symbol) return ToolError(McpTexts.MissingArgument("symbol"), null);
+        if (Str(args, key) is not { } symbol) return ToolError(McpTexts.MissingArgument(key), null);
         var matches = SymbolResolver.Resolve(loaded.Query, symbol);
         if (matches.Count == 0) return ToolError(McpTexts.SymbolNotFound(symbol), null);
         if (matches.Count > 1)
@@ -321,6 +382,30 @@ public static class McpQueryServer
         target = matches[0];
         return null;
     }
+
+    private static JsonNode FlowStepJson(IGraphQuery q, string nodeId, int depth, Edge? edge, bool reversed) => new JsonObject
+    {
+        ["symbol"] = q.GetNode(nodeId) is { } node ? NodeJson(node) : new JsonObject { ["id"] = nodeId },
+        ["depth"] = depth,
+        ["edge"] = edge is null ? null : new JsonObject
+        {
+            ["kind"] = edge.Kind,
+            ["confidence"] = edge.Confidence.ToString(),
+            ["span"] = SpanJson(edge.Span),
+            ["extractor"] = edge.Extractor,
+        },
+        ["reversed"] = reversed,
+    };
+
+    private static JsonNode EdgeGapJson(Edge edge) => new JsonObject
+    {
+        ["from"] = edge.From,
+        ["kind"] = edge.Kind,
+        ["to"] = edge.To,
+        ["confidence"] = edge.Confidence.ToString(),
+        ["span"] = SpanJson(edge.Span),
+        ["extractor"] = edge.Extractor,
+    };
 
     private static JsonObject TraversalPage(JsonObject args, IGraphQuery q, Node target, string direction, string? kind, int maxDepth, TraversalResult traversal)
     {

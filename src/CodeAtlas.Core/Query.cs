@@ -2,6 +2,7 @@ namespace CodeAtlas.Core;
 
 public interface IGraphQuery
 {
+    IReadOnlyList<Node> AllNodes();
     Node? GetNode(string id);
     IReadOnlyList<Node> Search(string text, string? kind = null, int limit = 50);
     IReadOnlyList<Edge> Callers(string id);
@@ -24,6 +25,8 @@ public sealed class InMemoryGraphQuery : IGraphQuery
         _from = graph.Edges.ToLookup(e => e.From, StringComparer.Ordinal);
         _to = graph.Edges.ToLookup(e => e.To, StringComparer.Ordinal);
     }
+
+    public IReadOnlyList<Node> AllNodes() => _graph.Nodes;
 
     public Node? GetNode(string id) => _nodes.GetValueOrDefault(id);
 

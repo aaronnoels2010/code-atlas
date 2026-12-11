@@ -20,6 +20,9 @@ public static class McpTexts
     public const string GetDependenciesDescription = "Lists transitive dependencies of a symbol over one edge kind (default depends_on), breadth-first by depth then symbol ID. Direction outgoing (default) or incoming. Use maxDepth, limit and offset to page.";
     public const string ListDiagnosticsDescription = "Lists snapshot diagnostics, optionally filtered by exact code, ordered by code, span and message. Use limit and offset to page.";
     public const string DiffSnapshotsDescription = "Compares the served snapshot (before) with another snapshot directory (after). Returns per-category counts and one paged combined items list. ignoreMoves drops moved entries.";
+    public const string ListEntryPointsDescription = "Lists the entry points of the snapshot: HTTP endpoints, JCL jobs and COBOL programs, ordered by ID. Use limit and offset to page.";
+    public const string TraceFlowDescription = "Traces a flow from a seed symbol (for example an endpoint), breadth-first over exposes (incoming at an endpoint), contains, calls, references, depends_on and consumes edges. Returns ordered steps with depths, the unresolved edges and external leaves as gaps, and cap flags. Use maxDepth, maxSteps, limit and offset.";
+    public const string FindPathDescription = "Finds the shortest directed path between two symbols over the flow edges. Returns found=false when no path exists within maxDepth, with empty steps.";
 
     public const string TextArg = "Text to find in the symbol name or ID.";
     public const string KindArg = "Optional node kind filter, for example type, callable, field, external.";
@@ -34,6 +37,8 @@ public static class McpTexts
     public const string CodeArg = "Optional exact diagnostic code filter.";
     public const string OtherSnapshotArg = "Directory path of a second snapshot on this machine.";
     public const string IgnoreMovesArg = "When true, excludes moved nodes and moved edges from counts and items. Default false.";
+    public const string MaxStepsArg = "Maximum flow steps after the seed, 1 to 1000. Default 200.";
+    public const string TargetArg = "Target symbol ID or dotted name.";
 
     public const string ParseError = "Parse error: the request is not valid JSON.";
     public const string InvalidRequest = "Invalid request: expected a JSON-RPC 2.0 object with a method.";

@@ -9,7 +9,7 @@ internal sealed record TraversalResult(IReadOnlyList<TraversalHit> Hits, bool Tr
 /// <summary>Deterministic breadth-first traversal over one edge kind.</summary>
 internal static class Traversal
 {
-    internal const int MaxVisited = 5000;
+    internal const int MaxVisited = FlowQueries.MaxVisited;
 
     /// <summary>
     /// Follows incoming edges (<paramref name="followIncoming"/> true) or outgoing edges from <paramref name="startId"/>.

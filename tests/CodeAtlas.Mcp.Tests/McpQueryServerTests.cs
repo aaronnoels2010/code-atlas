@@ -41,12 +41,13 @@ public class McpQueryServerTests
     }
 
     [Fact]
-    public async Task Tools_list_names_the_nine_tools()
+    public async Task Tools_list_names_the_twelve_tools()
     {
         var r = (await TestGraphs.Drive(TestGraphs.Write(TestGraphs.Small()), """{"jsonrpc":"2.0","id":2,"method":"tools/list"}"""))[0];
         var names = r.GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
         Assert.Equal(["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees",
-            "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots"], names);
+            "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots",
+            "list_entry_points", "trace_flow", "find_path"], names);
         Assert.All(r.GetProperty("result").GetProperty("tools").EnumerateArray(), t =>
         {
             Assert.False(string.IsNullOrWhiteSpace(t.GetProperty("description").GetString()));

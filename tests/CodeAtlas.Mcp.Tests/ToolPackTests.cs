@@ -325,7 +325,63 @@ public class ToolPackTests
         Assert.Equal("0.2.0", rs[0].GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
         var names = rs[1].GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
         Assert.Equal(["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees",
-            "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots"], names);
+            "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots",
+            "list_entry_points", "trace_flow", "find_path"], names);
+    }
+
+    // endpoint <-exposes- Post -calls-> Save -references(unresolved)-> ext table
+    private static Graph FlowGraph()
+    {
+        var b = new GraphBuilder();
+        b.Add(new GraphFragment(
+        [
+            TestGraphs.N("endpoint::POST /api/orders", NodeKinds.Endpoint, "POST /api/orders"),
+            TestGraphs.N("cs:T:T/Orders/Post", NodeKinds.Callable, "Post"),
+            TestGraphs.N("cs:T:T/Orders/Save", NodeKinds.Callable, "Save"),
+            TestGraphs.N("ext::db:ORDERS", NodeKinds.External, "ORDERS"),
+        ],
+        [
+            E("cs:T:T/Orders/Post", "endpoint::POST /api/orders", EdgeKinds.Exposes, 1),
+            E("cs:T:T/Orders/Post", "cs:T:T/Orders/Save", EdgeKinds.Calls, 2),
+            new Edge("cs:T:T/Orders/Save", "ext::db:ORDERS", EdgeKinds.References,
+                new SourceSpan("src/call.cs", 3, 3, 3, 9), "test", Confidence.Unresolved, NoFacets),
+        ], []));
+        return b.Build();
+    }
+
+    [Fact]
+    public async Task Flow_tools_list_trace_and_path()
+    {
+        var rs = await TestGraphs.Drive(TestGraphs.Write(FlowGraph()),
+            TestGraphs.Call(1, "list_entry_points", """{}"""),
+            TestGraphs.Call(2, "trace_flow", """{"symbol":"endpoint::POST /api/orders"}"""),
+            TestGraphs.Call(3, "find_path", """{"symbol":"endpoint::POST /api/orders","target":"cs:T:T/Orders/Save"}"""),
+            TestGraphs.Call(4, "find_path", """{"symbol":"cs:T:T/Orders/Save","target":"endpoint::POST /api/orders"}"""));
+
+        var listed = ToolJson(rs[0]);
+        Assert.Equal(1, listed.GetProperty("total").GetInt32());
+        Assert.Equal("endpoint::POST /api/orders", Items(listed)[0].GetProperty("id").GetString());
+
+        var traced = ToolJson(rs[1]);
+        var steps = Items(traced);
+        Assert.Equal(
+            ["endpoint::POST /api/orders", "cs:T:T/Orders/Post", "cs:T:T/Orders/Save", "ext::db:ORDERS"],
+            steps.Select(s => s.GetProperty("symbol").GetProperty("id").GetString()));
+        Assert.False(traced.GetProperty("truncatedBySteps").GetBoolean());
+        Assert.Equal("ext::db:ORDERS", traced.GetProperty("externalLeaves")[0].GetString());
+        Assert.Contains(traced.GetProperty("unresolvedEdges").EnumerateArray(),
+            e => e.GetProperty("to").GetString() == "ext::db:ORDERS");
+
+        var path = ToolJson(rs[2]);
+        Assert.True(path.GetProperty("found").GetBoolean());
+        var pathSteps = path.GetProperty("steps").EnumerateArray().ToList();
+        Assert.Equal(["cs:T:T/Orders/Post", "cs:T:T/Orders/Save"],
+            pathSteps.Select(s => s.GetProperty("symbol").GetProperty("id").GetString()));
+        Assert.True(pathSteps[0].GetProperty("reversed").GetBoolean());
+
+        var missing = ToolJson(rs[3]);
+        Assert.False(missing.GetProperty("found").GetBoolean());
+        Assert.Equal(0, missing.GetProperty("steps").GetArrayLength());
     }
 
     [Fact]
