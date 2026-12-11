@@ -3,6 +3,7 @@ namespace CodeAtlas.Analyzers.Frontend.Tests;
 public sealed class ToolchainLocatorTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "atlas-fe-loc-" + Guid.NewGuid().ToString("N"));
+    private static readonly string NodeName = OperatingSystem.IsWindows() ? "node.exe" : "node";
 
     public void Dispose() => Directory.Delete(_root, true);
 
@@ -94,7 +95,7 @@ public sealed class ToolchainLocatorTests : IDisposable
     [Fact]
     public void Node_binary_is_found_by_scanning_PATH()
     {
-        var a = Make("a"); var b = Make("b"); var node = Path.Combine(b, "node"); File.WriteAllText(node, "");
+        var a = Make("a"); var b = Make("b"); var node = Path.Combine(b, NodeName); File.WriteAllText(node, "");
         Assert.Equal(node, With(_root, ("PATH", a + Path.PathSeparator + b)).FindNode());
         Assert.Null(With(_root, ("PATH", a)).FindNode());
         Assert.Null(With(_root).FindNode());
@@ -107,11 +108,11 @@ public sealed class ToolchainLocatorTests : IDisposable
         Environment.CurrentDirectory = Make("cwd");
         try
         {
-            Directory.CreateDirectory("bin"); File.WriteAllText(Path.Combine("bin", "node"), "");
+            Directory.CreateDirectory("bin"); File.WriteAllText(Path.Combine("bin", NodeName), "");
             Assert.Null(With(_root, ("PATH", "bin")).FindNode());
             Assert.Null(With(_root, ("PATH", "." + Path.PathSeparator + "bin" + Path.PathSeparator + "")).FindNode());
-            var good = Make("good"); File.WriteAllText(Path.Combine(good, "node"), "");
-            Assert.Equal(Path.Combine(good, "node"), With(_root, ("PATH", "bin" + Path.PathSeparator + good)).FindNode());
+            var good = Make("good"); File.WriteAllText(Path.Combine(good, NodeName), "");
+            Assert.Equal(Path.Combine(good, NodeName), With(_root, ("PATH", "bin" + Path.PathSeparator + good)).FindNode());
         }
         finally { Environment.CurrentDirectory = old; }
     }

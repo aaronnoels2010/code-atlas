@@ -23,14 +23,17 @@ public static class CliTexts
 
     public const string Usage =
         "Usage:\n" +
-        "  codeatlas scan <repo> --out <dir> [--in-process] [--deadline <seconds>]\n" +
+        "  codeatlas scan <repo> [--out <dir>] [--in-process] [--deadline <seconds>] [--references <dir|file>]...\n" +
         "  codeatlas search <text> --snapshot <dir>\n" +
         "  codeatlas callers <symbol> --snapshot <dir>\n" +
         "  codeatlas callees <symbol> --snapshot <dir>\n" +
         "  codeatlas diff <snapshotA> <snapshotB> [--ignore-moves]\n" +
-        "  codeatlas mcp --snapshot <dir>\n" +
+        "  codeatlas mcp [--snapshot <dir>]\n" +
         "  (scan runs each analyzer in its own process; --deadline is the limit in seconds for each one, default 300)\n" +
         "  (scan reads an optional .codeatlas.json in <repo>: extra ignore rules, extension to language names and analyzer settings)\n" +
+        "  (without --out, scan writes to <root>/<repo folder name>, where <root> is the environment variable CODEATLAS_SNAPSHOTS)\n" +
+        "  (--references adds the assemblies in a folder, or one assembly file, to every C# project; repeat it for more. Legacy .NET Framework projects bind against the reference assemblies of their framework when found; CODEATLAS_FRAMEWORK_REFERENCES=off turns that off or names another folder)\n" +
+        "  (mcp serves one snapshot directory, or every snapshot in a root directory; without --snapshot it uses CODEATLAS_SNAPSHOT, then CODEATLAS_SNAPSHOTS)\n" +
         "Exit codes: 0 ok (diff: no difference), 1 not found, error or difference, 2 ambiguous or usage.";
 
     public const string InProcessOption = "--in-process";
@@ -39,6 +42,13 @@ public static class CliTexts
     public static string InvalidDeadline(string value, int max) => $"'{DeadlineOption}' must be a whole number of seconds from 1 to {max}, not '{value}'.";
 
     public const string IgnoreMovesOption = "--ignore-moves";
+    public const string ReferencesOption = "--references";
+    public static string ReferencesNotFound(string path) => $"'{ReferencesOption}' path not found: {path}";
+    public static string FrameworkReferencesUsed(string tfm, string directory, int count) =>
+        $"Framework {tfm}: binding legacy projects against {count} reference assemblies from {directory}.";
+    public static string FrameworkReferencesMissing(string tfm, int projects) =>
+        $"Framework {tfm}: no reference assemblies found, so {projects} legacy project(s) bind against the current .NET runtime and framework types stay unresolved. Install the targeting pack, or set CODEATLAS_FRAMEWORK_REFERENCES to a folder that holds {tfm}.";
+    public static string ExtraReferencesUsed(int count) => $"Adding {count} assemblies from --references to every C# project.";
     public const string LinkerKeyPrefix = "link.";
 
     public const string NoLocation = "-";

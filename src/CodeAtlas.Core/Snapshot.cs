@@ -101,6 +101,34 @@ public static class SnapshotReader
 {
     private static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
 
+    public static string ManifestPath(string directory) => Path.Combine(directory, SnapshotFormat.ManifestFile);
+
+    public static string GraphPath(string directory) => Path.Combine(directory, SnapshotFormat.GraphFile);
+
+    public static bool IsSnapshotDirectory(string directory) => File.Exists(ManifestPath(directory));
+
+    /// <summary>Reads the manifest alone. It does not read or check the graph file.</summary>
+    public static SnapshotManifest ReadManifest(string directory)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(ManifestPath(directory)), Strict);
+            var schema = Str(doc.RootElement, "schema");
+            if (schema != SnapshotFormat.Schema)
+                throw new SnapshotCorruptException(CoreTexts.WrongSchema(schema, SnapshotFormat.Schema));
+            return ReadManifest(doc.RootElement).Manifest;
+        }
+        catch (SnapshotCorruptException)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException
+            or InvalidOperationException or FormatException or ArgumentException or NullReferenceException or OverflowException)
+        {
+            throw new SnapshotCorruptException(CoreTexts.CannotRead(e.Message), e);
+        }
+    }
+
     public static (Graph Graph, SnapshotManifest Manifest) Read(string directory)
     {
         try

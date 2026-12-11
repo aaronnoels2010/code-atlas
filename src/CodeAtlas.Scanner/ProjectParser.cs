@@ -59,6 +59,7 @@ internal static class ProjectParser
         }
 
         var references = Include("Reference").Select(r => r.Split(',')[0].Trim()).ToList();
+        var assemblyReferences = references.Where(r => r.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
         var projectReferences = new List<string>();
         foreach (var inc in Include("ProjectReference"))
         {
@@ -91,7 +92,8 @@ internal static class ProjectParser
         var ctx = new KindContext(root, dir, sdk, legacy, props, Flag, packages, references, owned, allFiles);
         return new ProjectInfo(csprojPath, name, KindDetector.Detect(ctx), legacy,
             sources.OrderBy(x => x, StringComparer.Ordinal).ToList(), projectReferences,
-            packages.OrderBy(x => x, StringComparer.Ordinal).ToList(), facets);
+            packages.OrderBy(x => x, StringComparer.Ordinal).ToList(), facets,
+            assemblyReferences.Count == 0 ? null : assemblyReferences);
     }
 
     /// <summary>Files under the project folder that are not inside a sub-folder holding another csproj.</summary>

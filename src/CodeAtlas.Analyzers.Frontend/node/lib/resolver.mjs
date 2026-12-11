@@ -1,4 +1,5 @@
 import path from "node:path";
+import { toNativePath } from "./repo-files.mjs";
 
 const BASE_OPTIONS = (ts) => ({
   target: ts.ScriptTarget.ESNext,
@@ -76,9 +77,10 @@ export function createResolver({ ts, host, options, pathOptions, fileByAbs, skip
     if (isAsset(spec) && (local || patterns.some((p) => matchesPattern(p, spec)) || !isNpmSpec(spec))) return { kind: "ignored" };
     const r = ts.resolveModuleName(spec, containingAbs, resolutionOptions, host, cache).resolvedModule;
     if (r) {
-      const hit = fileByAbs.get(r.resolvedFileName);
+      const resolvedAbs = toNativePath(r.resolvedFileName);
+      const hit = fileByAbs.get(resolvedAbs);
       if (hit) return { kind: "file", path: hit };
-      return skippedByAbs.has(r.resolvedFileName) ? { kind: "skipped" } : { kind: "ignored" };
+      return skippedByAbs.has(resolvedAbs) ? { kind: "skipped" } : { kind: "ignored" };
     }
     if (local) return { kind: "unresolved" };
     if (patterns.some((p) => matchesPattern(p, spec))) return { kind: "unresolved" };

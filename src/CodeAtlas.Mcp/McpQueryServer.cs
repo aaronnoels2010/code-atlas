@@ -16,28 +16,16 @@ public static class McpQueryServer
     private const int ParseErrorCode = -32700, InvalidRequestCode = -32600, MethodNotFoundCode = -32601, InvalidParamsCode = -32602, InternalErrorCode = -32603;
     private static readonly UTF8Encoding Utf8 = new(false);
 
-    private sealed record Loaded(IGraphQuery Query, Graph Graph, SnapshotManifest Manifest);
-
-    /// <summary>Reads the snapshot once, then serves requests until the input ends or <paramref name="ct"/> is cancelled.</summary>
+    /// <summary>Serves requests until the input ends or <paramref name="ct"/> is cancelled. The directory is one snapshot, or a root of snapshots.</summary>
     public static async Task RunAsync(Stream input, Stream output, string snapshotDirectory, CancellationToken ct)
     {
-        Loaded? loaded = null;
-        string? loadError = null;
-        try
-        {
-            var (graph, manifest) = SnapshotReader.Read(snapshotDirectory);
-            loaded = new Loaded(new InMemoryGraphQuery(graph), graph, manifest);
-        }
-        catch (Exception e)
-        {
-            loadError = McpTexts.SnapshotUnavailable(e.Message);
-        }
+        var catalog = new SnapshotCatalog(snapshotDirectory);
 
         try
         {
             await foreach (var line in ReadLinesAsync(input, ct))
             {
-                var response = line is null ? Error(null, InvalidRequestCode, McpTexts.LineTooLong(MaxLineBytes)) : Handle(line, loaded, loadError);
+                var response = line is null ? Error(null, InvalidRequestCode, McpTexts.LineTooLong(MaxLineBytes)) : Handle(line, catalog);
                 if (response is null) continue;
                 await output.WriteAsync(Utf8.GetBytes(response.ToJsonString() + "\n"), ct);
                 await output.FlushAsync(ct);
@@ -83,7 +71,7 @@ public static class McpQueryServer
         else if (line.Length > 0 && Utf8.GetString(line.GetBuffer(), 0, (int)line.Length) is { } last && !string.IsNullOrWhiteSpace(last)) yield return last;
     }
 
-    private static JsonObject? Handle(string line, Loaded? loaded, string? loadError)
+    private static JsonObject? Handle(string line, SnapshotCatalog catalog)
     {
         JsonNode? root;
         try { root = JsonNode.Parse(line); }
@@ -96,7 +84,7 @@ public static class McpQueryServer
         var id = hasId ? req["id"]?.DeepClone() : null;
         try
         {
-            var result = Dispatch(method, req["params"] as JsonObject, loaded, loadError);
+            var result = Dispatch(method, req["params"] as JsonObject, catalog);
             return hasId ? Reply(id, result) : null;
         }
         catch (RpcException e)
@@ -111,7 +99,7 @@ public static class McpQueryServer
 
     private sealed class RpcException(int code, string message) : Exception(message) { public int Code { get; } = code; }
 
-    private static JsonNode Dispatch(string method, JsonObject? p, Loaded? loaded, string? loadError)
+    private static JsonNode Dispatch(string method, JsonObject? p, SnapshotCatalog catalog)
     {
         switch (method)
         {
@@ -131,8 +119,12 @@ public static class McpQueryServer
             case "tools/call":
                 var name = p?["name"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : throw new RpcException(InvalidParamsCode, McpTexts.InvalidParams);
                 if (!ToolNames.Contains(name)) throw new RpcException(InvalidParamsCode, McpTexts.UnknownTool(name));
-                if (loaded is null) return ToolError(McpTexts.SnapshotUnavailable(loadError ?? ""), null);
-                return CallTool(name, p["arguments"] as JsonObject ?? new JsonObject(), loaded);
+                var args = p["arguments"] as JsonObject ?? new JsonObject();
+                if (name == "list_snapshots") return ListSnapshots(catalog);
+                if (args.ContainsKey("snapshot") && Str(args, "snapshot") is null) return ToolError(McpTexts.MissingArgument("snapshot"), null);
+                var (snapshot, snapshotError) = catalog.Get(Str(args, "snapshot"));
+                if (snapshot is null) return ToolError(snapshotError!, null);
+                return CallTool(name, args, snapshot, catalog);
             default:
                 if (method.StartsWith("notifications/", StringComparison.Ordinal)) return new JsonObject();
                 throw new RpcException(MethodNotFoundCode, McpTexts.MethodNotFound(method));
@@ -199,34 +191,50 @@ public static class McpQueryServer
 
     private static JsonObject Prop(string type, string description) => new() { ["type"] = type, ["description"] = description };
 
-    private static JsonObject Tool(string name, string description, JsonObject props, params string[] required) => new()
+    private static JsonObject Tool(string name, string description, JsonObject props, params string[] required)
     {
-        ["name"] = name,
-        ["description"] = description,
-        ["inputSchema"] = new JsonObject
+        if (name != "list_snapshots") props["snapshot"] = Prop("string", McpTexts.SnapshotArg);
+        return new JsonObject
         {
-            ["type"] = "object", ["properties"] = props, ["required"] = new JsonArray(required.Select(r => (JsonNode)JsonValue.Create(r)!).ToArray()),
-        },
-        ["outputSchema"] = new JsonObject { ["type"] = "object" },
-        ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["destructiveHint"] = false, ["idempotentHint"] = true, ["openWorldHint"] = false },
-    };
+            ["name"] = name,
+            ["description"] = description,
+            ["inputSchema"] = new JsonObject
+            {
+                ["type"] = "object", ["properties"] = props, ["required"] = new JsonArray(required.Select(r => (JsonNode)JsonValue.Create(r)!).ToArray()),
+            },
+            ["outputSchema"] = new JsonObject { ["type"] = "object" },
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["destructiveHint"] = false, ["idempotentHint"] = true, ["openWorldHint"] = false },
+        };
+    }
 
-    private static JsonObject CallTool(string name, JsonObject args, Loaded loaded)
+    private static JsonObject ListSnapshots(SnapshotCatalog catalog)
+    {
+        var items = new JsonArray();
+        foreach (var (name, directory) in catalog.Entries())
+        {
+            try
+            {
+                var m = SnapshotReader.ReadManifest(directory);
+                items.Add(new JsonObject
+                {
+                    ["name"] = name, ["snapshotId"] = m.Id.Value, ["schema"] = m.Schema, ["commit"] = m.CommitSha, ["configHash"] = m.ConfigHash,
+                    ["analyzerVersions"] = new JsonObject(m.AnalyzerVersions.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => KeyValuePair.Create(k.Key, (JsonNode?)k.Value))),
+                    ["nodeCount"] = m.NodeCount, ["edgeCount"] = m.EdgeCount,
+                });
+            }
+            catch (Exception e)
+            {
+                items.Add(new JsonObject { ["name"] = name, ["error"] = McpTexts.SnapshotUnavailable(e.Message) });
+            }
+        }
+        return ToolOk(new JsonObject { ["snapshots"] = items });
+    }
+
+    private static JsonObject CallTool(string name, JsonObject args, LoadedSnapshot loaded, SnapshotCatalog catalog)
     {
         var q = loaded.Query;
         switch (name)
         {
-            case "list_snapshots":
-                var m = loaded.Manifest;
-                return ToolOk(new JsonObject
-                {
-                    ["snapshots"] = new JsonArray(new JsonObject
-                    {
-                        ["snapshotId"] = m.Id.Value, ["schema"] = m.Schema, ["commit"] = m.CommitSha, ["configHash"] = m.ConfigHash,
-                        ["analyzerVersions"] = new JsonObject(m.AnalyzerVersions.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => KeyValuePair.Create(k.Key, (JsonNode?)k.Value))),
-                        ["nodeCount"] = m.NodeCount, ["edgeCount"] = m.EdgeCount,
-                    }),
-                });
             case "search_symbols":
                 if (Str(args, "text") is not { } text) return ToolError(McpTexts.MissingArgument("text"), null);
                 var (sLimit, sOffset) = PageArgs(args);
@@ -292,6 +300,12 @@ public static class McpQueryServer
                 var ignoreMoves = args["ignoreMoves"] is JsonValue im && im.TryGetValue<bool>(out var ib) && ib;
                 var (fLimit, fOffset) = PageArgs(args);
                 JsonObject diffResult;
+                if (catalog.Has(otherSnapshot))
+                {
+                    var (other, otherError) = catalog.Get(otherSnapshot);
+                    if (other is null) return ToolError(otherError!, null);
+                    return ToolOk(DiffPage(loaded.Graph, other.Graph, ignoreMoves, fLimit, fOffset));
+                }
                 try
                 {
                     var (otherGraph, _) = SnapshotReader.Read(otherSnapshot);
@@ -368,10 +382,10 @@ public static class McpQueryServer
     }
 
     /// <summary>Resolves the <c>symbol</c> argument exactly like get_callers. Returns a tool error, or null with <paramref name="target"/> set.</summary>
-    private static JsonObject? ResolveTarget(JsonObject args, Loaded loaded, out Node target) =>
+    private static JsonObject? ResolveTarget(JsonObject args, LoadedSnapshot loaded, out Node target) =>
         ResolveArg(args, "symbol", loaded, out target);
 
-    private static JsonObject? ResolveArg(JsonObject args, string key, Loaded loaded, out Node target)
+    private static JsonObject? ResolveArg(JsonObject args, string key, LoadedSnapshot loaded, out Node target)
     {
         target = null!;
         if (Str(args, key) is not { } symbol) return ToolError(McpTexts.MissingArgument(key), null);

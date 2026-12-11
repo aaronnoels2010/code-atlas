@@ -194,6 +194,7 @@ public class AnalyzerTests
     [Fact]
     public void Cancel_kills_the_whole_process_tree_and_throws()
     {
+        if (OperatingSystem.IsWindows()) return; // $$ and $! in an MSYS sh are not Windows process ids
         using var fake = new FakeNode("cat >/dev/null &\nsleep 300 &\necho $! > \"$(dirname \"$0\")/child.pid\"\necho $$ > \"$(dirname \"$0\")/self.pid\"\nwait");
         using var cts = new CancellationTokenSource();
         var task = Task.Run(() => new FrontendAnalyzer(fake.Options()).Analyze(fake.Order(), cts.Token));
@@ -268,10 +269,8 @@ public class AnalyzerTests
     {
         var dir = Path.Combine(Path.GetTempPath(), "atlas-fe-ver-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        var node = Path.Combine(dir, "node");
         var counter = Path.Combine(dir, "count");
-        File.WriteAllText(node, $"#!/bin/sh\nif [ -e '{counter}' ]; then echo v20.1.0; echo x >> '{counter}'; exit 0; fi\ntouch '{counter}'\nexit 9\n");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(node, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var node = FakeNode.WriteNodeScript(dir, $"#!/bin/sh\nif [ -e '{counter}' ]; then echo v20.1.0; echo x >> '{counter}'; exit 0; fi\ntouch '{counter}'\nexit 9\n");
         try
         {
             Assert.Null(NodeRunner.MajorVersion(node));
@@ -301,6 +300,7 @@ public class AnalyzerTests
     [Fact]
     public void Request_has_no_hostPid_when_the_PATH_binary_is_a_script_shim()
     {
+        if (OperatingSystem.IsWindows()) return; // a script cannot be named node.exe on Windows
         using var viaPath = new FakeNode(FakeNode.PrintsAnswer(Valid));
         var env = new Dictionary<string, string?> { ["PATH"] = viaPath.Dir };
         var locator = new ToolchainLocator(n => env.GetValueOrDefault(n), AppContext.BaseDirectory);

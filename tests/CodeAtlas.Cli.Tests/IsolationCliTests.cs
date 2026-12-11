@@ -8,7 +8,7 @@ namespace CodeAtlas.Cli.Tests;
 
 public class IsolationCliTests
 {
-    private const string CSharpAnchor = "42b851b7e2b138367ce318187c256fc407dfe69800c292f09a40b9d3f0a9ec59";
+    private const string CSharpAnchor = "ee814d277fe61a1116a16592478f4c2ba0faadd625cacbba941996c676479cef";
     private const string WebJsAnchor = "38eb9a9eccda302ecdd43685d972bd1e1f3ee518ea59f082b1c4e5eb797e3198";
 
     [Fact]
@@ -144,7 +144,7 @@ public class IsolationCliTests
         var (host, marker) = await StartHangingScan();
         try
         {
-            Signal("KILL", host.Id);
+            ProcessTools.Kill(host.Id);
             host.WaitForExit(5000);
             Assert.True(await WaitFor(() => WorkerPids(marker).Count == 0, 5_000), "worker survived the SIGKILL of its host");
         }
@@ -154,6 +154,7 @@ public class IsolationCliTests
     [Fact]
     public async Task Sigterm_to_the_scan_host_only_ends_it_with_143_and_leaves_no_worker()
     {
+        if (OperatingSystem.IsWindows()) return; // Windows has no SIGTERM for a child process
         var (host, marker) = await StartHangingScan();
         try
         {
@@ -169,6 +170,7 @@ public class IsolationCliTests
     [Fact]
     public async Task Sigint_to_the_scan_host_only_ends_it_with_130_and_leaves_no_worker()
     {
+        if (OperatingSystem.IsWindows()) return; // Windows has no SIGINT for a child process without a console
         var (host, marker) = await StartHangingScan();
         try
         {
@@ -206,7 +208,7 @@ public class IsolationCliTests
     private static void Cleanup(Process host, string marker)
     {
         try { host.Kill(true); } catch (Exception) { /* gone */ }
-        foreach (var pid in WorkerPids(marker)) Signal("KILL", int.Parse(pid));
+        foreach (var pid in WorkerPids(marker)) ProcessTools.Kill(pid);
         host.Dispose();
     }
 
@@ -242,14 +244,7 @@ public class IsolationCliTests
         return condition();
     }
 
-    private static List<string> WorkerPids(string marker)
-    {
-        var psi = new ProcessStartInfo("pgrep", ["-f", marker + ".*__worker"]) { RedirectStandardOutput = true };
-        using var p = Process.Start(psi)!;
-        var text = p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
-        return text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
-    }
+    private static List<int> WorkerPids(string marker) => ProcessTools.FindByCommandLine(marker + ".*__worker");
 
     private static ProcessStartInfo DotnetStart(params string[] args)
     {

@@ -134,7 +134,7 @@ public class E2EHostileTests
         using var fake = new FakeNodeDir("hang");
         var cli = Path.Combine(AppContext.BaseDirectory, "CodeAtlas.Cli.dll");
         // env sets CODEATLAS_NODE for the worker only; the test process environment stays untouched.
-        var launcher = new WorkerLauncher("/usr/bin/env", ["CODEATLAS_NODE=" + fake.NodePath, Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", cli]);
+        var launcher = E2ESupport.LauncherWithNode(fake.NodePath, cli);
         var pipeline = new ScanPipeline([new ProcessAnalyzer(new FrontendAnalyzer(), launcher, new IsolationOptions(TimeSpan.FromSeconds(120)))], []);
         var repo = CliHarness.CopyOf(E2ESupport.VueTsRoot, "vue-ts");
         using var cts = new CancellationTokenSource();

@@ -33,8 +33,8 @@ public static class FlowQueries
     private static readonly string[] OutgoingKinds =
         [EdgeKinds.Contains, EdgeKinds.Calls, EdgeKinds.References, EdgeKinds.DependsOn, EdgeKinds.Consumes];
 
-    /// <summary>All entry-point nodes in deterministic id order: endpoints (HTTP and UI routes), JCL jobs,
-    /// COBOL programs, and frontend root components. A frontend root is a <c>frontend-ts</c> callable or type
+    /// <summary>All entry-point nodes in deterministic id order: endpoints (HTTP and UI routes, WebForms pages), JCL jobs,
+    /// COBOL programs, ASP.NET HTTP handler methods (<c>dotnet.httpHandler</c>), and frontend root components. A frontend root is a <c>frontend-ts</c> callable or type
     /// with no incoming <c>calls</c> or <c>references</c> edge and at least one outgoing <c>calls</c>,
     /// <c>references</c>, or <c>depends_on</c> edge.</summary>
     public static IReadOnlyList<Node> EntryPoints(IGraphQuery query) =>
@@ -42,7 +42,7 @@ public static class FlowQueries
             .Where(n => Facet(n, CoreFacets.Test) != "true" && Facet(n, CoreFacets.Generated) != "true")
             .Where(n => n.Kind == NodeKinds.Endpoint
                 || (n.Kind == NodeKinds.Callable
-                    && (Facet(n, "jcl.kind") == "job" || Facet(n, "cobol.kind") == "program"))
+                    && (Facet(n, "jcl.kind") == "job" || Facet(n, "cobol.kind") == "program" || Facet(n, "dotnet.httpHandler") == "true"))
                 || IsFrontendRoot(query, n))
             .OrderBy(n => n.Id, StringComparer.Ordinal)
             .ToList();

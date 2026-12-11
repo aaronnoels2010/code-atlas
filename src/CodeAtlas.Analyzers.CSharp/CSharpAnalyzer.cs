@@ -316,7 +316,10 @@ public sealed class CSharpAnalyzer : IAnalyzer
             {
                 _ct.ThrowIfCancellationRequested();
                 var trees = ParseSources(p);
-                var refs = new List<MetadataReference>(CoreReferences.Value);
+                var refs = new List<MetadataReference>(ReferenceProvider.For(_order, p));
+                foreach (var missing in ReferenceProvider.MissingAssemblies(p, refs))
+                    _diagnostics.Add(new Diagnostic(Resources.ReferenceNotAvailableCode, string.Format(Resources.ReferenceNotAvailableMessage, p.Name, missing),
+                        new SourceSpan(p.Path, 1, 1, 1, 1), _owner.Id));
                 foreach (var r in references[p].Where(r => !dropped.Contains((p, r)) && compiled.ContainsKey(r)))
                     refs.Add(compiled[r].Compilation.ToMetadataReference());
                 var hasTopLevel = trees.Any(t => t.GetRoot().ChildNodes().OfType<GlobalStatementSyntax>().Any());
@@ -458,7 +461,9 @@ public sealed class CSharpAnalyzer : IAnalyzer
                         EmitType(c, nested, id, EdgeKinds.Declares);
                         break;
                     case IMethodSymbol m when HasNode(m):
-                        EmitMember(project, id, m, NodeKinds.Callable, new Dictionary<string, string> { [Facet.MethodKind] = m.MethodKind.ToString().ToLowerInvariant() });
+                        var methodFacets = new Dictionary<string, string> { [Facet.MethodKind] = m.MethodKind.ToString().ToLowerInvariant() };
+                        if (IsHttpHandlerEntry(container, m)) methodFacets[Facet.HttpHandlerMethod] = "true";
+                        EmitMember(project, id, m, NodeKinds.Callable, methodFacets);
                         break;
                     case IPropertySymbol p when IsDeclared(p):
                         EmitMember(project, id, p, NodeKinds.Property, []);
@@ -474,6 +479,37 @@ public sealed class CSharpAnalyzer : IAnalyzer
         private static bool HasNode(IMethodSymbol m) =>
             IsDeclared(m) && m.MethodKind is MethodKind.Ordinary or MethodKind.Constructor or MethodKind.StaticConstructor
                 or MethodKind.Destructor or MethodKind.UserDefinedOperator or MethodKind.Conversion or MethodKind.ExplicitInterfaceImplementation;
+
+        private static readonly string[] HttpHandlerTypes = ["IHttpHandler", "IHttpAsyncHandler", "HttpTaskAsyncHandler"];
+
+        /// <summary>
+        /// ProcessRequest (or ProcessRequestAsync) of a class that is an ASP.NET HTTP handler: it is the entry of a request.
+        /// A handler is found by its bound interfaces and also by the names in its base list, so it counts when System.Web does not bind.
+        /// </summary>
+        private static bool IsHttpHandlerEntry(INamedTypeSymbol type, IMethodSymbol method)
+        {
+            if (method.MethodKind != MethodKind.Ordinary || method.IsStatic) return false;
+            if (method.Name is not ("ProcessRequest" or "ProcessRequestAsync")) return false;
+            for (var t = type; t is not null; t = t.BaseType)
+            {
+                if (HttpHandlerTypes.Contains(t.Name, StringComparer.Ordinal) && t.ContainingNamespace?.ToDisplayString() == "System.Web") return true;
+                if (t.AllInterfaces.Any(i => HttpHandlerTypes.Contains(i.Name, StringComparer.Ordinal) && i.ContainingNamespace?.ToDisplayString() == "System.Web")) return true;
+            }
+            return type.DeclaringSyntaxReferences
+                .Select(r => r.GetSyntax())
+                .OfType<BaseTypeDeclarationSyntax>()
+                .SelectMany(d => d.BaseList?.Types ?? [])
+                .Any(b => HttpHandlerTypes.Contains(SimpleName(b.Type), StringComparer.Ordinal));
+        }
+
+        private static string SimpleName(TypeSyntax type) => type switch
+        {
+            QualifiedNameSyntax q => SimpleName(q.Right),
+            AliasQualifiedNameSyntax a => SimpleName(a.Name),
+            GenericNameSyntax g => g.Identifier.Text,
+            SimpleNameSyntax s => s.Identifier.Text,
+            _ => "",
+        };
 
         private void EmitMember(string project, string typeId, ISymbol member, string kind, Dictionary<string, string> facets)
         {

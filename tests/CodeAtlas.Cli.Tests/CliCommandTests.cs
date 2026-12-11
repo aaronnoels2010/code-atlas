@@ -105,6 +105,20 @@ public class CliCommandTests
     }
 
     [Fact]
+    public async Task Scan_without_out_writes_into_the_snapshots_root_under_the_repository_folder_name()
+    {
+        var root = CliHarness.TempDir();
+        var env = new Dictionary<string, string?> { ["CODEATLAS_SNAPSHOTS"] = root };
+        var o = new StringWriter { NewLine = "\n" };
+        var code = await CliApp.RunAsync(["scan", CliHarness.FixtureRoot], new StringReader(""), o, new StringWriter(), CancellationToken.None, env);
+        Assert.Equal(0, code);
+        Assert.True(File.Exists(Path.Combine(root, "csharp-mixed", "manifest.json")));
+
+        var missingRoot = new Dictionary<string, string?>();
+        Assert.Equal(2, await CliApp.RunAsync(["scan", CliHarness.FixtureRoot], new StringReader(""), new StringWriter(), new StringWriter(), CancellationToken.None, missingRoot));
+    }
+
+    [Fact]
     public async Task Mcp_command_serves_in_process_and_returns_0_when_input_ends()
     {
         var (_, dir) = await CliHarness.ScanFixture();

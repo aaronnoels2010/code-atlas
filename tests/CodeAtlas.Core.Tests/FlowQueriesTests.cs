@@ -24,6 +24,19 @@ public sealed class FlowQueriesTests
             points.Select(p => p.Id));
     }
 
+    [Fact]
+    public void EntryPoints_IncludesHttpHandlerMethodsButNotOtherCallables()
+    {
+        var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
+            [
+                TestData.N("cs::H/ProcessRequest", "ProcessRequest", NodeKinds.Callable, ("dotnet.httpHandler", "true")),
+                TestData.N("cs::H/Helper", "Helper", NodeKinds.Callable, ("dotnet.methodKind", "ordinary")),
+            ],
+            [])));
+
+        Assert.Equal(["cs::H/ProcessRequest"], FlowQueries.EntryPoints(q).Select(p => p.Id));
+    }
+
     private static Node FrontendNode(string id, string kind = NodeKinds.Callable, Dictionary<string, string>? facets = null) =>
         new(id, kind, id[(id.LastIndexOf('#') + 1)..], null, "frontend-ts", "1", facets ?? TestData.NoFacets);
 

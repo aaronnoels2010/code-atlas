@@ -23,6 +23,7 @@ public static class CliApp
 {
     private const int Ok = 0, Failure = 1, UsageError = 2, Cancelled = 130;
     private const string SnapshotEnvironmentVariable = "CODEATLAS_SNAPSHOT";
+    private const string SnapshotsRootEnvironmentVariable = "CODEATLAS_SNAPSHOTS";
 
     /// <summary>How isolated scans start a worker. Internal seam: under a test host the current process is not the CLI.</summary>
     internal static Func<WorkerLauncher> WorkerLauncherFactory { get; set; } = WorkerLauncher.ForCurrentProcess;
@@ -73,7 +74,13 @@ public static class CliApp
         var rest = args[1..];
         if (command == "scan" && !TryParseScanFlags(ref rest, stderr, out scanOptions)) return UsageError;
         var optionName = command == "scan" ? "--out" : "--snapshot";
-        var fallback = command == "mcp" ? Lookup(environment, SnapshotEnvironmentVariable) : null;
+        var root = Lookup(environment, SnapshotsRootEnvironmentVariable);
+        Func<string?, string?> fallback = command switch
+        {
+            "mcp" => _ => Lookup(environment, SnapshotEnvironmentVariable) ?? root,
+            "scan" => repo => root is not null && repo is not null && RepositoryFolderName(repo) is { } name ? Path.Combine(root, name) : null,
+            _ => _ => null,
+        };
         if (!TryParse(rest, command, positionalName, optionName, fallback, stderr, out var positional, out var option))
             return UsageError;
 
@@ -81,7 +88,7 @@ public static class CliApp
         {
             return command switch
             {
-                "scan" => Scan(positional!, option, ResolvePipeline(pipeline, scanOptions), stdout, stderr, ct),
+                "scan" => Scan(positional!, option, ResolvePipeline(pipeline, scanOptions), scanOptions.References, name => Lookup(environment, name), stdout, stderr, ct),
                 "mcp" => await Mcp(option, stdin, stdoutStream, ct),
                 _ => Query(command, positional!, option, stdout, stderr),
             };
@@ -97,9 +104,9 @@ public static class CliApp
         }
     }
 
-    private sealed record ScanFlags(bool InProcess, int DeadlineSeconds)
+    private sealed record ScanFlags(bool InProcess, int DeadlineSeconds, IReadOnlyList<string> References)
     {
-        public static ScanFlags Default { get; } = new(false, DefaultDeadlineSeconds);
+        public static ScanFlags Default { get; } = new(false, DefaultDeadlineSeconds, []);
     }
 
     private const int DefaultDeadlineSeconds = 300, MaxDeadlineSeconds = 86400;
@@ -124,10 +131,18 @@ public static class CliApp
         var inProcess = false;
         var deadlineGiven = false;
         var deadline = DefaultDeadlineSeconds;
+        List<string> references = [];
         List<string> remaining = [];
         for (var i = 0; i < rest.Length; i++)
         {
             if (rest[i] == CliTexts.InProcessOption) inProcess = true;
+            else if (rest[i] == CliTexts.ReferencesOption)
+            {
+                if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument("scan", CliTexts.ReferencesOption + " <dir>")); return false; }
+                var path = Path.GetFullPath(rest[++i]);
+                if (!Directory.Exists(path) && !File.Exists(path)) { stderr.WriteLine(CliTexts.ReferencesNotFound(rest[i])); return false; }
+                references.Add(path);
+            }
             else if (rest[i] == CliTexts.DeadlineOption)
             {
                 if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument("scan", CliTexts.DeadlineOption + " <seconds>")); return false; }
@@ -144,7 +159,7 @@ public static class CliApp
         }
         if (inProcess && deadlineGiven) { stderr.WriteLine(CliTexts.DeadlineWithInProcess); return false; }
         rest = remaining.ToArray();
-        flags = new ScanFlags(inProcess, deadline);
+        flags = new ScanFlags(inProcess, deadline, references);
         return true;
     }
 
@@ -154,7 +169,13 @@ public static class CliApp
         return string.IsNullOrEmpty(value) ? null : value;
     }
 
-    private static bool TryParse(string[] rest, string command, string? positionalName, string optionName, string? optionFallback, TextWriter stderr,
+    private static string? RepositoryFolderName(string repo)
+    {
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo)));
+        return string.IsNullOrEmpty(name) ? null : name;
+    }
+
+    private static bool TryParse(string[] rest, string command, string? positionalName, string optionName, Func<string?, string?> optionFallback, TextWriter stderr,
         out string? positional, out string option)
     {
         positional = null;
@@ -172,7 +193,7 @@ public static class CliApp
             else { stderr.WriteLine(CliTexts.UnknownOption(command, rest[i])); return false; }
         }
         if (positionalName is not null && positional is null) { stderr.WriteLine(CliTexts.MissingArgument(command, positionalName)); return false; }
-        optionValue ??= optionFallback;
+        optionValue ??= optionFallback(positional);
         if (optionValue is null) { stderr.WriteLine(CliTexts.MissingArgument(command, optionName + " <dir>")); return false; }
         option = optionValue;
         return true;
@@ -227,7 +248,8 @@ public static class CliApp
         return Failure;
     }
 
-    private static int Scan(string repo, string outDir, ScanPipeline pipeline, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+    private static int Scan(string repo, string outDir, ScanPipeline pipeline, IReadOnlyList<string> referencePaths, Func<string, string?> environment,
+        TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
         if (!Directory.Exists(repo))
         {
@@ -254,7 +276,9 @@ public static class CliApp
         }
 
         var scan = RepositoryScanner.Scan(repo, new ScanOptions(Config: config), ct);
-        var order = new WorkOrder(Path.GetFullPath(repo), scan.Files, scan.Projects, scan.DiskPaths);
+        var references = ReferenceResolver.Resolve(scan.Projects, referencePaths, environment);
+        foreach (var note in references.Notes) stderr.WriteLine(note);
+        var order = new WorkOrder(Path.GetFullPath(repo), scan.Files, scan.Projects, scan.DiskPaths, References: references.Set);
 
         var builder = new GraphBuilder();
         builder.Add(new GraphFragment([], [], scan.Diagnostics));
@@ -297,7 +321,7 @@ public static class CliApp
         var repaired = conflicted.Count + notes.Count;
         if (repaired > 0) stderr.WriteLine(CliTexts.Repaired(repaired));
 
-        var configHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(OptionsText(settings.ApplyTo(config)))));
+        var configHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(OptionsText(settings.ApplyTo(config)) + references.HashText)));
         var id = SnapshotWriter.Write(graph, new SnapshotInputs(versions, configHash, null), outDir);
 
         stderr.WriteLine(CliTexts.ScanSummary(scan.Files.Count, scan.Projects.Count, graph.Nodes.Count, graph.Edges.Count, graph.Diagnostics.Count));

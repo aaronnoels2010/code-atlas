@@ -41,6 +41,7 @@ public class E2EHostileNamesTests
     [Fact]
     public async Task Two_files_that_differ_only_in_a_control_character_stay_two_nodes()
     {
+        if (OperatingSystem.IsWindows()) return; // Windows file names cannot hold control characters
         var g = await Scan(r =>
         {
             Write(r, "gen/a\u0001b.ts", "export const one = 1;\n");

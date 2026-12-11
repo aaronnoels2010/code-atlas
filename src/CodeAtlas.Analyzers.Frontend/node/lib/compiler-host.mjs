@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { hasNodeModulesSegment, isInside, realInside } from "./repo-files.mjs";
+import { hasNodeModulesSegment, isInside, realInside, toNativePath } from "./repo-files.mjs";
 
 const EXISTENCE_ONLY = /\.(d\.[cm]?ts|[cm]?js|jsx)$/;
 // Any tsconfig*.json / jsconfig*.json basename inside the repo counts as config content: a solution-style
@@ -33,6 +33,7 @@ export function createCompilerHost({ ts, repoRoot, files, sourceFiles = new Map(
 
   return {
     fileExists(p) {
+      p = toNativePath(p);
       if (files.has(p) || existenceOnly.has(p)) return true;
       if (!insideRepo(p)) return false;
       if (isConfigPath(p)) return readConfig(p) !== undefined;
@@ -45,11 +46,13 @@ export function createCompilerHost({ ts, repoRoot, files, sourceFiles = new Map(
       }
     },
     readFile(p) {
+      p = toNativePath(p);
       if (files.has(p)) return files.get(p);
       if (isConfigPath(p)) return readConfig(p);
       return undefined;
     },
     directoryExists(p) {
+      p = toNativePath(p);
       if (!insideRepo(p)) return false;
       const real = realInside(repoRoot, p);
       try {
@@ -60,6 +63,7 @@ export function createCompilerHost({ ts, repoRoot, files, sourceFiles = new Map(
     },
     getDirectories: () => [],
     getSourceFile(fileName, languageVersionOrOptions) {
+      fileName = toNativePath(fileName);
       const cached = sourceFiles.get(fileName);
       if (cached) return cached;
       const text = files.get(fileName);

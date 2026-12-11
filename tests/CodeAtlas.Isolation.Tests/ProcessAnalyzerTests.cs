@@ -243,11 +243,7 @@ public sealed class ProcessAnalyzerTests : IDisposable
         }
     }
 
-    private static void Kill9(int pid)
-    {
-        using var k = Process.Start("kill", ["-9", pid.ToString()])!;
-        k.WaitForExit();
-    }
+    private static void Kill9(int pid) => Process.GetProcessById(pid).Kill();
 
     [Fact]
     public void Worker_that_exits_before_reading_a_very_large_order_gives_a_clean_diagnostic()

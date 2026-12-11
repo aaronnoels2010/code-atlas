@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CodeAtlas.Core\CodeAtlas.Core.csproj" />
+    <InternalsVisibleTo Include="CodeAtlas.Mcp.Tests" />
   </ItemGroup>
 
   <PropertyGroup>

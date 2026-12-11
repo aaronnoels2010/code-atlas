@@ -17,6 +17,8 @@ internal static class ToolchainSetup
     [ModuleInitializer]
     internal static void Install()
     {
+        // The anchor hashes were made without framework reference assemblies. Child processes inherit this value.
+        Environment.SetEnvironmentVariable("CODEATLAS_FRAMEWORK_REFERENCES", "off");
         if (ModulesDir is not null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable)))
             Environment.SetEnvironmentVariable(Variable, ModulesDir);
     }
@@ -35,7 +37,7 @@ internal static class ToolchainSetup
 
     public static string? FindNodeOnPath() =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Select(d => Path.Combine(d, "node")).FirstOrDefault(File.Exists);
+            .Select(d => Path.Combine(d, OperatingSystem.IsWindows() ? "node.exe" : "node")).FirstOrDefault(File.Exists);
 
     private static string? FindModules()
     {

@@ -14,8 +14,10 @@ public class CobolE2EIsolationTests
         var copy = Path.Combine(CliHarness.TempDir(), "cli-" + Guid.NewGuid().ToString("N"));
         CliHarness.CopyDirectory(AppContext.BaseDirectory, copy);
         var log = Path.Combine(CliHarness.TempDir(), "workers.log");
-        var script = Path.Combine(CliHarness.TempDir(), "worker.sh");
-        File.WriteAllText(script, $"#!/bin/sh\necho \"$@\" >> '{log}'\nexec \"$@\"\n");
+        var script = Path.Combine(CliHarness.TempDir(), OperatingSystem.IsWindows() ? "worker.cmd" : "worker.sh");
+        File.WriteAllText(script, OperatingSystem.IsWindows()
+            ? $"@echo off\r\n>>\"{log}\" echo %*\r\n%*\r\n"
+            : $"#!/bin/sh\necho \"$@\" >> '{log}'\nexec \"$@\"\n");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
         var launcher = new WorkerLauncher(script, [dotnet, Path.Combine(copy, "CodeAtlas.Cli.dll")]);

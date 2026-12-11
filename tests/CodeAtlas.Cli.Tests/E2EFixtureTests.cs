@@ -5,7 +5,7 @@ namespace CodeAtlas.Cli.Tests;
 /// <summary>Real Node and the real toolchain: the scan of fixtures/vue-ts equals the README oracle.</summary>
 public class E2EFixtureTests
 {
-    private const string CSharpAnchor = "42b851b7e2b138367ce318187c256fc407dfe69800c292f09a40b9d3f0a9ec59";
+    private const string CSharpAnchor = "ee814d277fe61a1116a16592478f4c2ba0faadd625cacbba941996c676479cef";
     private const string WebJsAnchor = "38eb9a9eccda302ecdd43685d972bd1e1f3ee518ea59f082b1c4e5eb797e3198";
     private const string Fe = "frontend-ts";
 

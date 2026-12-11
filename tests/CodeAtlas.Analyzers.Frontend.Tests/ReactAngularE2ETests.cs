@@ -27,7 +27,7 @@ public class ReactAngularE2ETests
 
     private static string NodeOnPath() =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Select(d => Path.Combine(d, "node")).FirstOrDefault(File.Exists)
+            .Select(d => Path.Combine(d, OperatingSystem.IsWindows() ? "node.exe" : "node")).FirstOrDefault(File.Exists)
         ?? throw new InvalidOperationException("Node.js was not found on PATH.");
 
     private static GraphFragment AnalyzeFixture(string name, params (string Path, string Language)[] files)

@@ -3,6 +3,9 @@ import path from "node:path";
 
 export const isInside = (root, p) => p === root || p.startsWith(root + path.sep);
 
+/** TypeScript gives the compiler host and the resolver paths with "/" on every platform. The request keys use the native separator. */
+export const toNativePath = path.sep === "/" ? (p) => p : (p) => (typeof p === "string" ? p.replaceAll("/", path.sep) : p);
+
 export function hasNodeModulesSegment(root, abs) {
   return path.relative(root, abs).split(path.sep).includes("node_modules");
 }

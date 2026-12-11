@@ -13,6 +13,8 @@ internal static class Resources
     public const string UnresolvedCallMessage = "Call '{0}' does not bind (missing reference or type).";
     public const string UnresolvedBaseCode = "csharp.unresolved-base-type";
     public const string UnresolvedBaseMessage = "Base type or interface '{0}' of '{1}' does not bind.";
+    public const string ReferenceNotAvailableCode = "csharp.reference-not-available";
+    public const string ReferenceNotAvailableMessage = "Project '{0}' references the assembly '{1}', which is not available to the scan. Types and calls from it do not bind. Pass its folder with --references.";
     public const string IdCollisionCode = "csharp.id-collision";
     public const string IdCollisionMessage = "Different symbols share the ID '{0}'. The first one in sorted order is kept.";
     public const string DuplicateProjectNameCode = "csharp.duplicate-project-name";
@@ -98,4 +100,7 @@ internal static class Facet
     public const string HttpPath = "http.path";
     public const string HttpTemplate = "http.template";
     public const string HttpHandler = "http.handler";
+    public const string HttpHandlerMethod = "dotnet.httpHandler";
+    public const string WebFormsPage = "webforms.page";
+    public const string WebFormsEntry = "webforms.entry";
 }

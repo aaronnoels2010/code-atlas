@@ -124,6 +124,7 @@ public sealed class WebFormsAnalyzer : IAnalyzer
             var fileId = SymbolIds.File(path);
             _nodes.TryAdd(fileId, new Node(fileId, NodeKinds.File, Path.GetFileName(path), null, owner.Id, owner.Version,
                 new Dictionary<string, string> { [Facet.Language] = "webforms-markup" }));
+            var endpointId = path.EndsWith(".aspx", StringComparison.OrdinalIgnoreCase) ? EmitPageEndpoint(path) : null;
 
             var text = File.ReadAllText(order.ResolvePath(path));
             var lines = new LineMap(text);
@@ -194,22 +195,69 @@ public sealed class WebFormsAnalyzer : IAnalyzer
             }
             AddEdge(fileId, expected, EdgeKinds.CodeBehind, directiveSpan, Confidence.Exact);
 
+            // The page is a request entry point. Its code runs through the page class and through its lifecycle and event methods.
             // The target ID comes from the symbol, the same way CSharpAnalyzer builds it. If a parameter type does not
             // bind in this single-project compilation, the ID cannot be proven to match, so the edge is not Exact.
             var model = compile.Compilation.GetSemanticModel(tree);
             var methods = declaration.ChildNodes().OfType<MethodDeclarationSyntax>()
                 .Select(m => model.GetDeclaredSymbol(m))
                 .OfType<IMethodSymbol>()
-                .Select(m => (m.Name, Id: SymbolIds.Member(projectName, m), Verified: !m.Parameters.Any(p => SymbolIds.ContainsError(p.Type))))
+                .Select(m => (m.Name, Id: SymbolIds.Member(projectName, m), Verified: !m.Parameters.Any(p => SymbolIds.ContainsError(p.Type)), Lifecycle: IsLifecycle(m)))
                 .OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
+            if (endpointId is not null)
+            {
+                Expose(endpointId, expected, directiveSpan, "page");
+                foreach (var m in methods.Where(m => m.Verified && m.Lifecycle))
+                    Expose(endpointId, m.Id, directiveSpan, "lifecycle");
+            }
             foreach (Match tag in owner._tag.Matches(text))
             {
                 ct.ThrowIfCancellationRequested();
-                EmitHandlers(fileId, path, inherits, tag, methods, lines);
+                EmitHandlers(fileId, endpointId, path, inherits, tag, methods, lines);
             }
         }
 
-        private void EmitHandlers(string fileId, string path, string inherits, Match tag, List<(string Name, string Id, bool Verified)> methods, LineMap lines)
+        private static readonly HashSet<string> LifecycleMethods = new(StringComparer.Ordinal)
+        {
+            "Page_PreInit", "Page_Init", "Page_InitComplete", "Page_PreLoad", "Page_Load", "Page_LoadComplete", "Page_PreRender",
+            "Page_PreRenderComplete", "Page_SaveStateComplete", "Page_Unload", "Page_Error",
+            "OnPreInit", "OnInit", "OnInitComplete", "OnPreLoad", "OnLoad", "OnLoadComplete", "OnPreRender", "OnPreRenderComplete", "OnUnload", "OnError",
+        };
+
+        /// <summary>A lifecycle name with the shape ASP.NET calls: <c>Page_X(object, EventArgs)</c> or <c>OnX(EventArgs)</c>. An overload with other parameters is not one.</summary>
+        private static bool IsLifecycle(IMethodSymbol m) =>
+            LifecycleMethods.Contains(m.Name) && !m.IsStatic
+            && (m.Name.StartsWith("Page_", StringComparison.Ordinal)
+                ? m.Parameters.Length == 2 && m.Parameters[0].Type.SpecialType == SpecialType.System_Object && m.Parameters[1].Type.Name == "EventArgs"
+                : m.Parameters.Length == 1 && m.Parameters[0].Type.Name == "EventArgs");
+
+        private readonly HashSet<(string, string)> _exposed = [];
+
+        /// <summary>One exposes edge from a page class or method to the page endpoint. A pair is written once.</summary>
+        private void Expose(string endpointId, string from, SourceSpan span, string entry)
+        {
+            if (!_exposed.Add((endpointId, from))) return;
+            AddEdge(from, endpointId, EdgeKinds.Exposes, span, Confidence.Exact, new Dictionary<string, string> { [Facet.WebFormsEntry] = entry });
+        }
+
+        /// <summary>
+        /// The endpoint of a page: GET and the path below the web project folder, lower-cased like every endpoint path.
+        /// Postbacks use the same URL. Controls, master pages and the Global.asax give no endpoint.
+        /// </summary>
+        private string EmitPageEndpoint(string path)
+        {
+            var project = FindProject(path, "");
+            var directory = project is null ? "" : Paths.DirectoryOf(Paths.Normalize(project.Path));
+            var relative = directory.Length > 0 && path.StartsWith(directory + "/", StringComparison.Ordinal) ? path[(directory.Length + 1)..] : path;
+            var urlPath = HttpPaths.Normalize(relative);
+            var name = "GET " + urlPath;
+            var id = SymbolId.Create("endpoint", "", name);
+            _nodes.TryAdd(id, new Node(id, NodeKinds.Endpoint, name, null, owner.Id, owner.Version,
+                new Dictionary<string, string> { [Facet.HttpMethod] = "GET", [Facet.HttpPath] = urlPath, [Facet.WebFormsPage] = path }));
+            return id;
+        }
+
+        private void EmitHandlers(string fileId, string? endpointId, string path, string inherits, Match tag, List<(string Name, string Id, bool Verified, bool Lifecycle)> methods, LineMap lines)
         {
             var attrsGroup = tag.Groups["attrs"];
             var attrs = owner._attribute.Matches(attrsGroup.Value).ToList();
@@ -235,7 +283,11 @@ public sealed class WebFormsAnalyzer : IAnalyzer
                     Diag(Resources.HandlerAmbiguousCode, string.Format(Resources.HandlerAmbiguousMessage, handler, eventName, control, inherits, candidates.Count), span);
                     Unresolved(fileId, inherits + "." + handler, EdgeKinds.HandlesEvent, span, facets);
                 }
-                else if (found.Id is not null && found.Verified) AddEdge(fileId, found.Id, EdgeKinds.HandlesEvent, span, Confidence.Exact, facets);
+                else if (found.Id is not null && found.Verified)
+                {
+                    AddEdge(fileId, found.Id, EdgeKinds.HandlesEvent, span, Confidence.Exact, facets);
+                    if (endpointId is not null) Expose(endpointId, found.Id, span, "event");
+                }
                 else if (found.Id is not null)
                 {
                     Diag(Resources.HandlerIdUnverifiedCode, string.Format(Resources.HandlerIdUnverifiedMessage, handler, eventName, control), span);
@@ -249,7 +301,7 @@ public sealed class WebFormsAnalyzer : IAnalyzer
             }
         }
 
-        /// <summary>One compilation per project from its .cs sources (core references only), shared by all markup files of the project.</summary>
+        /// <summary>One compilation per project from its .cs sources (framework and supplied references only), shared by all markup files of the project.</summary>
         private ProjectCompile CompileOf(ProjectInfo project, string name)
         {
             if (_compiles.TryGetValue(project.Path, out var cached)) return cached;
@@ -274,7 +326,7 @@ public sealed class WebFormsAnalyzer : IAnalyzer
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* reported when a markup file needs this file */ }
             }
             var compilation = CSharpCompilation.Create(name, trees.OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => t.Value),
-                CSharpAnalyzer.CoreReferences.Value, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, concurrentBuild: false));
+                ReferenceProvider.For(order, project), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, concurrentBuild: false));
             return _compiles[project.Path] = new ProjectCompile(compilation, trees);
         }
 

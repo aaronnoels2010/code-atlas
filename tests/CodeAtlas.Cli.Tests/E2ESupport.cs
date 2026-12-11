@@ -64,39 +64,48 @@ internal static class E2ESupport
         return condition();
     }
 
-    /// <summary>Pids whose command line matches the pattern (pgrep -f).</summary>
-    public static List<string> Pids(string pattern)
-    {
-        using var p = Process.Start(new ProcessStartInfo("pgrep", ["-f", pattern]) { RedirectStandardOutput = true })!;
-        var text = p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
-        return text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
-    }
+    /// <summary>Pids whose command line matches the pattern.</summary>
+    public static List<int> Pids(string pattern) => ProcessTools.FindByCommandLine(pattern);
 
-    public static void KillAll(string pattern)
+    public static void KillAll(string pattern) => ProcessTools.KillByCommandLine(pattern);
+
+    /// <summary>A worker launcher whose workers see CODEATLAS_NODE; the test process environment stays untouched.</summary>
+    public static CodeAtlas.Isolation.WorkerLauncher LauncherWithNode(string nodePath, string cli)
     {
-        foreach (var pid in Pids(pattern))
-        {
-            using var k = Process.Start("kill", ["-KILL", pid])!;
-            k.WaitForExit();
-        }
+        var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        if (!OperatingSystem.IsWindows()) return new CodeAtlas.Isolation.WorkerLauncher("/usr/bin/env", ["CODEATLAS_NODE=" + nodePath, dotnet, cli]);
+        var script = Path.Combine(CliHarness.TempDir(), "worker-env.cmd");
+        File.WriteAllText(script, $"@echo off\r\nset \"CODEATLAS_NODE={nodePath}\"\r\n%*\r\n");
+        return new CodeAtlas.Isolation.WorkerLauncher(script, [dotnet, cli]);
     }
 }
 
-/// <summary>A fake node binary (shell script). It answers --version with v20.0.0 and runs the body otherwise.</summary>
+/// <summary>A fake node binary (shell script, or batch file on Windows). It answers --version with v20.0.0 and runs the body otherwise.</summary>
 internal sealed class FakeNodeDir : IDisposable
 {
     private static int _counter = Random.Shared.Next(100_000, 800_000);
 
     public string Dir { get; } = Path.Combine(Path.GetTempPath(), "atlas-e2e-fake-" + Guid.NewGuid().ToString("N"));
-    public string NodePath => Path.Combine(Dir, "node");
-    /// <summary>A unique sleep duration: the pattern "sleep N" finds the hanging child and nothing else.</summary>
+    public string NodePath => Path.Combine(Dir, OperatingSystem.IsWindows() ? "node.cmd" : "node");
+    /// <summary>A unique sleep duration: the pattern finds the hanging child and nothing else.</summary>
     public int SleepSeconds { get; } = Interlocked.Increment(ref _counter);
-    public string SleepPattern => $"sleep {SleepSeconds}";
+    public string SleepPattern => OperatingSystem.IsWindows() ? $"-n {SleepSeconds} 127.0.0.1" : $"sleep {SleepSeconds}";
 
     public FakeNodeDir(string kind)
     {
         Directory.CreateDirectory(Dir);
+        if (OperatingSystem.IsWindows())
+        {
+            var windowsBody = kind switch
+            {
+                "hang" => $"ping -n {SleepSeconds} 127.0.0.1 >nul\r\n",
+                "crash" => "findstr \"^\" >nul\r\necho crashed 1>&2\r\nexit /b 3\r\n",
+                "garbage" => "findstr \"^\" >nul\r\necho this is not json\r\n",
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            };
+            File.WriteAllText(NodePath, "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo v20.0.0\r\n  exit /b 0\r\n)\r\n" + windowsBody);
+            return;
+        }
         var body = kind switch
         {
             "hang" => $"sleep {SleepSeconds}\n",
@@ -105,7 +114,7 @@ internal sealed class FakeNodeDir : IDisposable
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
         File.WriteAllText(NodePath, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo v20.0.0; exit 0; fi\n" + body);
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(NodePath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.SetUnixFileMode(NodePath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     public void Dispose()
