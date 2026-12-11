@@ -4,7 +4,8 @@
 const AXIOS_VERBS = new Set(["get", "post", "put", "delete", "patch"]);
 
 export function walkFile(ts, sf, ownerMap) {
-  const out = { maxDepth: 0, calls: [], news: [], http: [], dynamicImports: [], jsx: [] };
+  const out = { maxDepth: 0, calls: [], news: [], http: [], dynamicImports: [], jsx: [], routes: [] };
+  const routeImported = hasReactRouterRouteImport(ts, sf);
   const nodes = [sf];
   const depths = [1];
   const owners = [null];
@@ -33,6 +34,10 @@ export function walkFile(ts, sf, ownerMap) {
       if (ts.isIdentifier(root) && root.text.length > 0 && root.text[0] >= "A" && root.text[0] <= "Z") {
         out.jsx.push({ node: tagName, owner });
       }
+      if (routeImported && ts.isIdentifier(tagName) && tagName.text === "Route") {
+        const route = routeItem(ts, node, owner);
+        if (route) out.routes.push(route);
+      }
     }
     ts.forEachChild(node, (child) => {
       nodes.push(child);
@@ -41,6 +46,39 @@ export function walkFile(ts, sf, ownerMap) {
     });
   }
   return out;
+}
+
+/** True when the file imports `Route` from react-router or react-router-dom (named import). */
+function hasReactRouterRouteImport(ts, sf) {
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !st.importClause?.namedBindings || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+    const spec = st.moduleSpecifier.text;
+    if (spec !== "react-router" && spec !== "react-router-dom" && !spec.startsWith("react-router/")) continue;
+    const bindings = st.importClause.namedBindings;
+    if (ts.isNamedImports(bindings) && bindings.elements.some((el) => (el.propertyName ?? el.name).text === "Route" && el.name.text === "Route")) return true;
+  }
+  return false;
+}
+
+/** A React Router `<Route path="..." element={<Page />} />`: literal path plus the element component node.
+ * A complex element form (conditional, call) keeps the path with a null elementNode: the route node
+ * is still emitted, only the component edge is missing. */
+function routeItem(ts, node, owner) {
+  let routePath = null;
+  let elementNode = null;
+  for (const attr of node.attributes?.properties ?? []) {
+    if (!ts.isJsxAttribute(attr)) continue;
+    const init = attr.initializer;
+    if (attr.name.text === "path") {
+      if (init && ts.isStringLiteral(init)) routePath = init.text;
+      else if (init && ts.isJsxExpression(init) && init.expression && ts.isStringLiteral(init.expression)) routePath = init.expression.text;
+    } else if (attr.name.text === "element" && init && ts.isJsxExpression(init) && init.expression) {
+      const expr = init.expression;
+      if (ts.isJsxSelfClosingElement(expr) || ts.isJsxOpeningElement(expr)) elementNode = expr.tagName;
+      else if (ts.isIdentifier(expr)) elementNode = expr;
+    }
+  }
+  return routePath !== null ? { path: routePath, elementNode, owner, node } : null;
 }
 
 function httpCall(ts, call) {

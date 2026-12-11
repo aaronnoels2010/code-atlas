@@ -24,6 +24,81 @@ public sealed class FlowQueriesTests
             points.Select(p => p.Id));
     }
 
+    private static Node FrontendNode(string id, string kind = NodeKinds.Callable) =>
+        new(id, kind, id, null, "frontend-ts", "1", TestData.NoFacets);
+
+    [Fact]
+    public void EntryPoints_FrontendRootQualifiesUsedChildLeafAndPlainDoNot()
+    {
+        var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
+            [
+                FrontendNode("ts::src/App.tsx#App"),
+                FrontendNode("ts::src/components/Child.tsx#Child"),
+                FrontendNode("ts::src/util.ts#leaf"),
+                TestData.N("cs::plain"),
+            ],
+            [
+                TestData.E("ts::src/App.tsx#App", "ts::src/components/Child.tsx#Child"),
+                TestData.E("cs::plain", "ts::src/components/Child.tsx#Child"),
+            ])));
+
+        var points = FlowQueries.EntryPoints(q);
+
+        Assert.Contains(points, p => p.Id == "ts::src/App.tsx#App");
+        Assert.DoesNotContain(points, p => p.Id == "ts::src/components/Child.tsx#Child");
+        Assert.DoesNotContain(points, p => p.Id == "ts::src/util.ts#leaf");
+        Assert.DoesNotContain(points, p => p.Id == "cs::plain");
+    }
+
+    [Fact]
+    public void EntryPoints_FrontendTypeWithOnlyDeclaresIncomingQualifies()
+    {
+        var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
+            [
+                FrontendNode("ts::src/app.component.ts#AppComponent", NodeKinds.Type),
+                TestData.N("file::src/app.component.ts", "app.component.ts", NodeKinds.File),
+                TestData.N("ts::x#Child", "Child", NodeKinds.Type),
+            ],
+            [
+                TestData.E("file::src/app.component.ts", "ts::src/app.component.ts#AppComponent", EdgeKinds.Declares),
+                TestData.E("ts::src/app.component.ts#AppComponent", "ts::x#Child", EdgeKinds.References),
+            ])));
+
+        var points = FlowQueries.EntryPoints(q);
+
+        Assert.Contains(points, p => p.Id == "ts::src/app.component.ts#AppComponent");
+    }
+
+    [Fact]
+    public void EntryPoints_FrontendNodeWithIncomingReferencesIsNotRoot()
+    {
+        var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
+            [
+                FrontendNode("ts::src/app.component.ts#AppComponent", NodeKinds.Type),
+                FrontendNode("ts::src/child.ts#ChildComponent", NodeKinds.Type),
+                TestData.N("ts::src/app.component.ts#AppComponent.onX"),
+            ],
+            [
+                TestData.E("ts::src/app.component.ts#AppComponent", "ts::src/child.ts#ChildComponent", EdgeKinds.References),
+                TestData.E("ts::src/child.ts#ChildComponent", "ts::src/app.component.ts#AppComponent.onX"),
+            ])));
+
+        Assert.DoesNotContain(FlowQueries.EntryPoints(q), p => p.Id == "ts::src/child.ts#ChildComponent");
+    }
+
+    [Fact]
+    public void EntryPoints_FrontendRootWithDependsOnOnlyOutgoingQualifies()
+    {
+        var q = new InMemoryGraphQuery(TestData.Build(TestData.F(
+            [
+                FrontendNode("ts::src/app.component.ts#AppComponent", NodeKinds.Type),
+                TestData.N("file::src/app.component.html", "app.component.html", NodeKinds.File),
+            ],
+            [TestData.E("ts::src/app.component.ts#AppComponent", "file::src/app.component.html", EdgeKinds.DependsOn)])));
+
+        Assert.Contains(FlowQueries.EntryPoints(q), p => p.Id == "ts::src/app.component.ts#AppComponent");
+    }
+
     private static InMemoryGraphQuery EndpointGraph() => new(TestData.Build(TestData.F(
         [
             TestData.N("endpoint::POST /api/orders", "POST /api/orders", NodeKinds.Endpoint),

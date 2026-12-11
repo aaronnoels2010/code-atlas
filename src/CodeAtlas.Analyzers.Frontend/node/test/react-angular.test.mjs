@@ -46,6 +46,48 @@ test("React: JSX usages in .tsx and .jsx give calls edges with facet react.jsx=t
   assert.ok(nodeOf(json, "ts::src/components/UserBadge.jsx#UserBadge"), "the .jsx callable is emitted");
 });
 
+const ROUTER_FILES = {
+  "src/main.tsx": `import App from "./App";\nimport { createRoot } from "react-dom/client";\ncreateRoot(document.getElementById("root")!).render(<App />);\n`,
+  "src/App.tsx": `import { Route, Routes } from "react-router";\nimport { Home } from "./pages/Home";\nimport { UserPage } from "./pages/UserPage";\nexport default function App() {\n  return (<Routes><Route path="/" element={<Home />} /><Route path="/users/:id" element={<UserPage />} /><Route path="/gone" element={<Missing />} /><Route element={<Home />} /></Routes>);\n}\n`,
+  "src/pages/Home.tsx": `export function Home() { return <p>Home</p>; }\n`,
+  "src/pages/UserPage.tsx": `export function UserPage() { return <p>User</p>; }\n`,
+};
+
+test("React Router: Route elements become endpoint nodes with a references edge to the page component", () => {
+  const json = go(ROUTER_FILES);
+  const home = nodeOf(json, "route::/@src/App.tsx");
+  assert.ok(home, JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.equal(home.kind, "endpoint");
+  assert.equal(home.facets["ui.route"], "/");
+  assert.equal(home.facets["ui.framework"], "react-router");
+  assert.ok(edge(json, "route::/@src/App.tsx", "references", "ts::src/pages/Home.tsx#Home"), JSON.stringify(json.edges));
+  const users = nodeOf(json, "route::/users/:id@src/App.tsx");
+  assert.ok(users, JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.ok(edge(json, "route::/users/:id@src/App.tsx", "references", "ts::src/pages/UserPage.tsx#UserPage"));
+  // An unresolved element keeps the route node, without an edge.
+  const gone = nodeOf(json, "route::/gone@src/App.tsx");
+  assert.ok(gone, JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.ok(!json.edges.some((e) => e.from === "route::/gone@src/App.tsx"));
+  // A Route without a path attribute gives no node.
+  assert.ok(!json.nodes.some((n) => n.id.includes("undefined")));
+});
+
+test("React Router: a local Route component without a react-router import gives no route node", () => {
+  const json = go({
+    "src/App.tsx": `function Route() { return null; }\nexport function App() { return <Route path="/local" element={<div />} />; }\n`,
+  });
+  assert.ok(!json.nodes.some((n) => n.kind === "endpoint"), JSON.stringify(json.nodes.map((n) => n.id)));
+});
+
+test("React Router: a conditional element form keeps the route node without an edge", () => {
+  const json = go({
+    "src/App.tsx": `import { Route, Routes } from "react-router";\nimport { Home } from "./Home";\nexport function App(props: { ok: boolean }) {\n  return (<Routes><Route path="/cond" element={props.ok ? <Home /> : <Home />} /></Routes>);\n}\n`,
+    "src/Home.tsx": `export function Home() { return <p>Home</p>; }\n`,
+  });
+  assert.ok(nodeOf(json, "route::/cond@src/App.tsx"), JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.ok(!json.edges.some((e) => e.from === "route::/cond@src/App.tsx"));
+});
+
 const ANGULAR_FILES = {
   "src/app/child/child.component.ts": `import { Component } from "@angular/core";\n@Component({ selector: "app-child", standalone: true, template: \`<button (click)="select()">Pick</button>\` })\nexport class ChildComponent { selected = false; select(): void { this.selected = true; } }\n`,
   "src/app/app.component.ts": `import { Component } from "@angular/core";\nimport { ChildComponent } from "./child/child.component";\n@Component({ selector: "app-root", standalone: true, imports: [ChildComponent], templateUrl: "./app.component.html" })\nexport class AppComponent { title = "Demo"; onChildPicked(): void {} }\n`,

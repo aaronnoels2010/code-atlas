@@ -14,7 +14,7 @@ internal sealed record MapResult(GraphFragment? Fragment, string? Error, string?
 internal static class FrontendMapper
 {
     private static readonly HashSet<string> NodeKindsAllowed = new(StringComparer.Ordinal)
-        { NodeKinds.File, NodeKinds.Type, NodeKinds.Callable, NodeKinds.Field, NodeKinds.Property, NodeKinds.External, NodeKinds.CallSite };
+        { NodeKinds.File, NodeKinds.Type, NodeKinds.Callable, NodeKinds.Field, NodeKinds.Property, NodeKinds.External, NodeKinds.CallSite, NodeKinds.Endpoint };
 
     private static readonly HashSet<string> EdgeKindsAllowed = new(StringComparer.Ordinal)
         { EdgeKinds.Contains, EdgeKinds.Declares, EdgeKinds.Inherits, EdgeKinds.Implements, EdgeKinds.Calls, EdgeKinds.References, EdgeKinds.DependsOn };

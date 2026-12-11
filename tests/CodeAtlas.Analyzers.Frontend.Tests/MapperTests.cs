@@ -134,7 +134,7 @@ public class MapperTests
         Answer(typescript: "null"),
         Answer(typescript: "5"),
         Answer(nodes: N("x", "weird")),
-        Answer(nodes: N("x", "endpoint")),
+        Answer(nodes: N("x", "repository")),
         Answer(nodes: N("x", "File")),
         Answer(nodes: """{"kind":"file","name":"n","span":null}"""),
         Answer(nodes: """{"id":5,"kind":"file","name":"n"}"""),

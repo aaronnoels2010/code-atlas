@@ -20,7 +20,7 @@ public static class McpTexts
     public const string GetDependenciesDescription = "Lists transitive dependencies of a symbol over one edge kind (default depends_on), breadth-first by depth then symbol ID. Direction outgoing (default) or incoming. Use maxDepth, limit and offset to page.";
     public const string ListDiagnosticsDescription = "Lists snapshot diagnostics, optionally filtered by exact code, ordered by code, span and message. Use limit and offset to page.";
     public const string DiffSnapshotsDescription = "Compares the served snapshot (before) with another snapshot directory (after). Returns per-category counts and one paged combined items list. ignoreMoves drops moved entries.";
-    public const string ListEntryPointsDescription = "Lists the entry points of the snapshot: HTTP endpoints, JCL jobs and COBOL programs, ordered by ID. Use limit and offset to page.";
+    public const string ListEntryPointsDescription = "Lists the entry points of the snapshot: HTTP and UI route endpoints, JCL jobs, COBOL programs and frontend root components, ordered by ID. Use limit and offset to page.";
     public const string TraceFlowDescription = "Traces a flow from a seed symbol (for example an endpoint), breadth-first over exposes (incoming at an endpoint), contains, calls, references, depends_on and consumes edges. Returns ordered steps with depths, the unresolved edges and external leaves as gaps, and cap flags. Use maxDepth, maxSteps, limit and offset.";
     public const string FindPathDescription = "Finds the shortest directed path between two symbols over the flow edges. Returns found=false when no path exists within maxDepth, with empty steps.";
 

@@ -156,6 +156,7 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
   const httpCalls = [];
   const callItems = [];
   const jsxItems = [];
+  const routeItems = [];
   const newItems = [];
   const pathSet = new Set(entries.map((e) => e.path));
   for (const e of entries) graph.addNode({ id: `file::${e.path}`, kind: "file", name: baseName(e.path), span: null, facets: { "core.language": e.language } });
@@ -249,6 +250,16 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
     if (!e.deep) {
       for (const c of walked.calls) callItems.push({ entry: e, ...c });
       for (const j of walked.jsx) jsxItems.push({ entry: e, ...j });
+      for (const r of walked.routes ?? []) {
+        routeItems.push({ entry: e, ...r });
+        // The route node needs no checker. Emit it in the parse phase so a checker
+        // failure or an expired deadline in the checker phase cannot delete the route.
+        graph.addNode({
+          id: `route::${r.path}@${e.path}`, kind: "endpoint", name: r.path,
+          span: span(ts, sf, e.path, r.node),
+          facets: { "ui.route": r.path, "ui.framework": "react-router", "core.language": "typescript" },
+        });
+      }
       for (const n of walked.news) newItems.push({ entry: e, ...n });
     }
     e.dynamicImports = walked.dynamicImports;
@@ -457,6 +468,24 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
         if (to) graph.addEdge(owner, "references", to);
       } catch (err) {
         itemFailed(entry, "new expression", err);
+      }
+    }
+    for (const { entry, path: routePath, elementNode } of routeItems) {
+      if (expired()) break;
+      if (!elementNode) continue;
+      const routeId = `route::${routePath}@${entry.path}`;
+      try {
+        let sym = checker.getSymbolAtLocation(elementNode);
+        if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+        for (const decl of sym?.declarations ?? []) {
+          const to = declToId.get(decl) ?? typeDeclToId.get(decl);
+          if (to) {
+            graph.addEdge(routeId, "references", to, "exact", { "ui.route": routePath });
+            break;
+          }
+        }
+      } catch (err) {
+        itemFailed(entry, "JSX route", err);
       }
     }
     for (const { node, id, entry } of classes) {

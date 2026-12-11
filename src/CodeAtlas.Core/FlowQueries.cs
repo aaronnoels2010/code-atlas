@@ -33,14 +33,29 @@ public static class FlowQueries
     private static readonly string[] OutgoingKinds =
         [EdgeKinds.Contains, EdgeKinds.Calls, EdgeKinds.References, EdgeKinds.DependsOn, EdgeKinds.Consumes];
 
-    /// <summary>All entry-point nodes in deterministic id order: endpoints, JCL jobs, COBOL programs.</summary>
+    /// <summary>All entry-point nodes in deterministic id order: endpoints (HTTP and UI routes), JCL jobs,
+    /// COBOL programs, and frontend root components. A frontend root is a <c>frontend-ts</c> callable or type
+    /// with no incoming <c>calls</c> or <c>references</c> edge and at least one outgoing <c>calls</c>,
+    /// <c>references</c>, or <c>depends_on</c> edge.</summary>
     public static IReadOnlyList<Node> EntryPoints(IGraphQuery query) =>
         query.AllNodes()
             .Where(n => n.Kind == NodeKinds.Endpoint
                 || (n.Kind == NodeKinds.Callable
-                    && (Facet(n, "jcl.kind") == "job" || Facet(n, "cobol.kind") == "program")))
+                    && (Facet(n, "jcl.kind") == "job" || Facet(n, "cobol.kind") == "program"))
+                || IsFrontendRoot(query, n))
             .OrderBy(n => n.Id, StringComparer.Ordinal)
             .ToList();
+
+    private static bool IsFrontendRoot(IGraphQuery query, Node node)
+    {
+        if (node.Extractor != "frontend-ts") return false;
+        if (node.Kind is not (NodeKinds.Callable or NodeKinds.Type)) return false;
+        if (query.EdgesTo(node.Id, EdgeKinds.Calls).Count > 0) return false;
+        if (query.EdgesTo(node.Id, EdgeKinds.References).Count > 0) return false;
+        return query.EdgesFrom(node.Id, EdgeKinds.Calls).Count > 0
+            || query.EdgesFrom(node.Id, EdgeKinds.References).Count > 0
+            || query.EdgesFrom(node.Id, EdgeKinds.DependsOn).Count > 0;
+    }
 
     /// <summary>
     /// Breadth-first flow trace from <paramref name="seedId"/>. Step 0 is the seed.

@@ -86,6 +86,28 @@ public class ReactAngularE2ETests
     }
 
     [Fact]
+    public void React_router_fixture_gives_route_endpoints_and_references()
+    {
+        var f = AnalyzeFixture("react-router",
+            ("src/main.tsx", "typescript"), ("src/App.tsx", "typescript"),
+            ("src/pages/Home.tsx", "typescript"), ("src/components/Layout.tsx", "typescript"));
+        var home = f.Nodes.Single(n => n.Id == "route::/@src/App.tsx");
+        Assert.Equal(NodeKinds.Endpoint, home.Kind);
+        Assert.Equal("/", home.Facets["ui.route"]);
+        Assert.Equal("react-router", home.Facets["ui.framework"]);
+        var homeEdge = Find(f, "route::/@src/App.tsx", EdgeKinds.References, "ts::src/pages/Home.tsx#Home");
+        Assert.NotNull(homeEdge);
+        Assert.Equal("/", homeEdge!.Facets["ui.route"]);
+        Assert.NotNull(Find(f, "route::/app@src/App.tsx", EdgeKinds.References, "ts::src/components/Layout.tsx#Layout"));
+
+        var builder = new GraphBuilder();
+        builder.Add(f);
+        var points = FlowQueries.EntryPoints(new InMemoryGraphQuery(builder.Build()));
+        Assert.Contains(points, p => p.Id == "route::/@src/App.tsx");
+        Assert.Contains(points, p => p.Id == "route::/app@src/App.tsx");
+    }
+
+    [Fact]
     public void Html_only_order_does_not_trigger_the_analyzer()
     {
         var a = new FrontendAnalyzer();
