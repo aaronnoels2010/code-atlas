@@ -155,6 +155,7 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
   const classes = [];
   const httpCalls = [];
   const callItems = [];
+  const jsxItems = [];
   const newItems = [];
   const pathSet = new Set(entries.map((e) => e.path));
   for (const e of entries) graph.addNode({ id: `file::${e.path}`, kind: "file", name: baseName(e.path), span: null, facets: { "core.language": e.language } });
@@ -166,10 +167,16 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
   for (const e of entries) if (e.language === "vue" && !graph.getNode(`vue::${e.path}`)) addComponent(graph, e, stripExt(baseName(e.path)));
 
   function parseEntry(e) {
+    if (e.language === "angular-template") {
+      if (expired()) return;
+      e.template = parseTemplate(e.text);
+      return;
+    }
     if (expired()) return;
     let sf;
     try {
-      sf = ts.createSourceFile(e.virtualAbs, e.text, ts.ScriptTarget.ESNext, false, e.virtualAbs.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const scriptKind = e.virtualAbs.endsWith(".tsx") ? ts.ScriptKind.TSX : e.virtualAbs.endsWith(".jsx") ? ts.ScriptKind.JSX : ts.ScriptKind.TS;
+      sf = ts.createSourceFile(e.virtualAbs, e.text, ts.ScriptTarget.ESNext, false, scriptKind);
     } catch (err) {
       diagnostics.add("frontend.too-deep", `The file is nested too deeply to parse (${err.message}). Its declarations are skipped.`, e.path);
       // An empty source file keeps the type checker running for all other files.
@@ -204,6 +211,26 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
       },
     });
     for (let i = classesBefore; i < classes.length; i++) classes[i].entry = e;
+    for (let i = classesBefore; i < classes.length; i++) {
+      const cls = classes[i];
+      const comp = angularComponentOf(ts, sf, cls.node);
+      if (!comp) continue;
+      const gnode = graph.getNode(cls.id);
+      if (gnode) {
+        gnode.facets["angular.component"] = "true";
+        if (comp.selector != null) gnode.facets["angular.selector"] = comp.selector;
+        if (comp.standalone != null) gnode.facets["angular.standalone"] = String(comp.standalone);
+      }
+      (e.angularComponents ??= []).push({
+        classId: cls.id,
+        className: cls.node.name?.text ?? null,
+        isDefault: angularClassIsDefault(ts, sf, cls.node),
+        selector: comp.selector,
+        templateUrl: comp.templateUrl,
+        inlineTags: comp.templateText != null ? parseTemplate(comp.templateText).tags : null,
+        imports: comp.imports,
+      });
+    }
     e.imports = staticImports(ts, sf);
 
     const walked = walkFile(ts, sf, ownerMap);
@@ -221,6 +248,7 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
     }
     if (!e.deep) {
       for (const c of walked.calls) callItems.push({ entry: e, ...c });
+      for (const j of walked.jsx) jsxItems.push({ entry: e, ...j });
       for (const n of walked.news) newItems.push({ entry: e, ...n });
     }
     e.dynamicImports = walked.dynamicImports;
@@ -239,6 +267,11 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
     } catch (err) {
       first ??= err;
     }
+    try {
+      angularTree();
+    } catch (err) {
+      first ??= err;
+    }
     if (first) throw first;
   });
 
@@ -251,7 +284,8 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
       forFile("resolve", e.path, () => {
         const bindings = [];
         e.bindings = bindings;
-        let specs = [...e.imports, ...e.dynamicImports.map((d) => ({ ...d, bindings: [] }))];
+        e.allBindings = [];
+        let specs = [...e.imports, ...e.dynamicImports.map((d) => ({ ...d, bindings: [], bindingDetails: [] }))];
         if (specs.length > limits.maxImportsPerFile) {
           diagnostics.add("frontend.too-many-imports", `The file has ${specs.length} imports, the limit is ${limits.maxImportsPerFile}. The rest are skipped.`, e.path);
           specs = specs.slice(0, limits.maxImportsPerFile);
@@ -274,6 +308,7 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
           if (r.kind === "file") {
             if (r.path !== e.path) graph.addEdge(from, "depends_on", `file::${r.path}`);
             if (r.path.endsWith(".vue")) for (const b of imp.bindings) bindings.push({ local: b, target: r.path });
+            for (const d of imp.bindingDetails ?? []) e.allBindings.push({ local: d.local, imported: d.imported, target: r.path });
           } else if (r.kind === "npm") {
             graph.addExternal(`ext::npm:${r.name}`, r.name);
             graph.addEdge(from, "depends_on", `ext::npm:${r.name}`);
@@ -291,13 +326,85 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
     }
   }
 
+  /** Angular component -> component/method: template tags by selector, imports, template events. */
+  function angularTree() {
+    const entryByPath = new Map(entries.map((e) => [e.path, e]));
+    const selectorMap = new Map();
+    for (const e of entries) {
+      for (const c of e.angularComponents ?? []) {
+        if (!c.selector) continue;
+        for (const raw of c.selector.split(",")) {
+          const key = raw.trim();
+          if (!key) continue;
+          if (!selectorMap.has(key)) selectorMap.set(key, []);
+          selectorMap.get(key).push(c.classId);
+        }
+      }
+    }
+    const methodByClass = new Map();
+    for (const cls of classes) {
+      for (const member of cls.node.members) {
+        if (!ts.isMethodDeclaration(member) || !ts.isIdentifier(member.name)) continue;
+        const id = declToId.get(member);
+        if (!id) continue;
+        if (!methodByClass.has(cls.id)) methodByClass.set(cls.id, new Map());
+        methodByClass.get(cls.id).set(member.name.text, id);
+      }
+    }
+    for (const e of entries) {
+      for (const comp of e.angularComponents ?? []) {
+        if (expired()) return;
+        try {
+          let tags = comp.inlineTags;
+          if (comp.templateUrl) {
+            const tplPath = path.posix.normalize(path.posix.join(path.posix.dirname(e.path), comp.templateUrl.replace(/\\/g, "/")));
+            if (pathSet.has(tplPath)) {
+              graph.addEdge(comp.classId, "depends_on", `file::${tplPath}`);
+              tags = entryByPath.get(tplPath)?.template?.tags ?? [];
+            } else {
+              diagnostics.add("frontend.angular-template-missing", `The Angular template "${comp.templateUrl}" of ${comp.className} does not resolve to a file of the repository.`, e.path);
+            }
+          }
+          for (const name of comp.imports ?? []) {
+            const b = (e.allBindings ?? []).find((x) => x.local === name);
+            if (!b) continue;
+            const targetEntry = entryByPath.get(b.target);
+            for (const tc of targetEntry?.angularComponents ?? []) {
+              const matched = b.imported === "default" ? tc.isDefault === true : tc.className === b.imported;
+              if (!matched || tc.classId === comp.classId) continue;
+              graph.addEdge(comp.classId, "references", tc.classId, "exact", { "angular.imports": "true" });
+            }
+          }
+          for (const tag of tags ?? []) {
+            const cands = (selectorMap.get(tag.name) ?? []).filter((id) => id !== comp.classId);
+            if (cands.length === 0) continue;
+            if (cands.length === 1) {
+              graph.addEdge(comp.classId, "references", cands[0], "exact", { "angular.template": "true" });
+            } else {
+              for (const cand of cands) graph.addEdge(comp.classId, "references", cand, "heuristic", { "angular.template": "true", "angular.candidates": String(cands.length) });
+            }
+          }
+          for (const tag of tags ?? []) {
+            for (const ev of tag.events) {
+              if (!ev.method) continue;
+              const mid = methodByClass.get(comp.classId)?.get(ev.method);
+              if (mid) graph.addEdge(comp.classId, "calls", mid, "exact", { "angular.event": ev.name });
+            }
+          }
+        } catch (err) {
+          diagnostics.add("frontend.phase-failed", `The angular-tree phase failed on this component (${failure(err)}). Its facts are partial.`, e.path);
+        }
+      }
+    }
+  }
+
   // Phase program: the TypeScript program and its checker.
   const live = entries.filter((e) => e.sf && !e.deep);
   let checker = null;
   phase("program", () => {
     if (live.length === 0 || expired()) return;
     try {
-      const program = ts.createProgram({ rootNames: live.map((e) => e.virtualAbs), options, host });
+      const program = ts.createProgram({ rootNames: live.map((e) => e.virtualAbs), options: { ...options, allowJs: true }, host });
       checker = program.getTypeChecker();
     } catch (err) {
       diagnostics.add("frontend.checker-failed", `The type checker could not start (${err.message}). Call and heritage edges are skipped.`);
@@ -323,6 +430,23 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
         if (to) graph.addEdge(owner, "calls", to);
       } catch (err) {
         itemFailed(entry, "call", err);
+      }
+    }
+    for (const { entry, node, owner } of jsxItems) {
+      if (expired()) break;
+      if (!owner) continue;
+      try {
+        let sym = checker.getSymbolAtLocation(node);
+        if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+        for (const decl of sym?.declarations ?? []) {
+          const to = declToId.get(decl) ?? typeDeclToId.get(decl);
+          if (to) {
+            graph.addEdge(owner, "calls", to, "exact", { "react.jsx": "true" });
+            break;
+          }
+        }
+      } catch (err) {
+        itemFailed(entry, "JSX usage", err);
       }
     }
     for (const { entry, node, owner } of newItems) {
@@ -408,15 +532,27 @@ function staticImports(ts, sf) {
   for (const st of sf.statements) {
     if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
       const bindings = [];
+      const bindingDetails = [];
       const c = st.importClause;
       if (c) {
-        if (c.name) bindings.push(c.name.text);
-        if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const el of c.namedBindings.elements) bindings.push(el.name.text);
-        if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) bindings.push(c.namedBindings.name.text);
+        if (c.name) {
+          bindings.push(c.name.text);
+          bindingDetails.push({ local: c.name.text, imported: "default" });
+        }
+        if (c.namedBindings && ts.isNamedImports(c.namedBindings)) {
+          for (const el of c.namedBindings.elements) {
+            bindings.push(el.name.text);
+            bindingDetails.push({ local: el.name.text, imported: el.propertyName?.text ?? el.name.text });
+          }
+        }
+        if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) {
+          bindings.push(c.namedBindings.name.text);
+          bindingDetails.push({ local: c.namedBindings.name.text, imported: "*" });
+        }
       }
-      out.push({ spec: st.moduleSpecifier.text, node: st.moduleSpecifier, bindings });
+      out.push({ spec: st.moduleSpecifier.text, node: st.moduleSpecifier, bindings, bindingDetails });
     } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
-      out.push({ spec: st.moduleSpecifier.text, node: st.moduleSpecifier, bindings: [] });
+      out.push({ spec: st.moduleSpecifier.text, node: st.moduleSpecifier, bindings: [], bindingDetails: [] });
     }
   }
   return out;
@@ -429,6 +565,147 @@ function emittedType(ts, checker, expr, typeDeclToId) {
   for (const d of sym?.declarations ?? []) {
     const id = typeDeclToId.get(d);
     if (id) return id;
+  }
+  return null;
+}
+
+/**
+ * Parses an Angular template: opening/self-closing tags with (event)="method()" bindings.
+ * Linear hand scanner: a regex tag scan is quadratic on a template with many `<` and no `>`.
+ * HTML comments are skipped (an unclosed comment swallows the rest). Interpolation is out of scope.
+ * Returns { tags: [{ name, events: [{ name, method|null }], line, column }] }.
+ */
+function parseTemplate(text) {
+  const nl = [];
+  for (let i = 0; i < text.length; i++) if (text[i] === "\n") nl.push(i);
+  const posAt = (idx) => {
+    let lo = 0;
+    let hi = nl.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (nl[mid] < idx) lo = mid + 1;
+      else hi = mid;
+    }
+    return { line: lo + 1, column: idx - (lo === 0 ? -1 : nl[lo - 1]) };
+  };
+  const isNameStart = (c) => (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
+  const isNameChar = (c) => isNameStart(c) || (c >= "0" && c <= "9") || c === "." || c === "_" || c === "-";
+  const tags = [];
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const lt = text.indexOf("<", i);
+    if (lt < 0) break;
+    i = lt;
+    if (text.startsWith("<!--", i)) {
+      const end = text.indexOf("-->", i + 4);
+      if (end < 0) break; // the rest is comment
+      i = end + 3;
+      continue;
+    }
+    const c1 = text[i + 1];
+    if (c1 === "!" || c1 === "?" || c1 === "/") {
+      let j = i + 2;
+      while (j < n && text[j] !== ">" && text[j] !== "<") j++;
+      if (j >= n) break;
+      i = text[j] === ">" ? j + 1 : j;
+      continue;
+    }
+    if (c1 === undefined || !isNameStart(c1)) {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < n && isNameChar(text[j])) j++;
+    const name = text.slice(i + 1, j);
+    const attrStart = j;
+    let quote = null;
+    let k = j;
+    while (k < n) {
+      const c = text[k];
+      if (quote) {
+        if (c === quote) quote = null;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === ">" || c === "<") {
+        break;
+      }
+      k++;
+    }
+    if (k >= n) break; // EOF inside the tag: abort
+    if (text[k] === "<") {
+      i = k; // abort this tag, restart at the inner <
+      continue;
+    }
+    const attrs = text.slice(attrStart, k);
+    const events = [];
+    const eventRe = /\(([^()]*)\)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let em;
+    while ((em = eventRe.exec(attrs)) !== null) {
+      const value = (em[2] ?? em[3] ?? "").trim();
+      const idm = value.match(/^([A-Za-z_$][\w$]*)\s*(\(|$)/);
+      const method = idm && (idm[2] === "(" || value === idm[1]) ? idm[1] : null;
+      events.push({ name: em[1].trim(), method });
+    }
+    const p = posAt(i);
+    tags.push({ name, events, line: p.line, column: p.column });
+    i = k + 1;
+  }
+  return { tags };
+}
+
+/** True when the class is the default export of its file: `export default class`, `export default Name`, or `export { Name as default }`. */
+function angularClassIsDefault(ts, sf, node) {
+  const mods = ts.canHaveModifiers?.(node) ? (ts.getModifiers(node) ?? []) : (node.modifiers ?? []);
+  if (mods.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) return true;
+  const className = node.name?.text;
+  if (!className) return false;
+  for (const st of sf.statements) {
+    if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression) && st.expression.text === className) return true;
+    if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)) {
+      for (const el of st.exportClause.elements) {
+        if (el.propertyName?.text === className && el.name.text === "default") return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The @Component({...}) properties of a class, or null when the class has no such decorator. */
+function angularComponentOf(ts, sf, node) {
+  // Local names that import the name "Component" (an aliased decorator counts too).
+  const componentLocals = new Set(["Component"]);
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !st.importClause?.namedBindings || !ts.isNamedImports(st.importClause.namedBindings)) continue;
+    for (const el of st.importClause.namedBindings.elements) {
+      if ((el.propertyName?.text ?? el.name.text) === "Component") componentLocals.add(el.name.text);
+    }
+  }
+  const mods = ts.canHaveDecorators?.(node) ? (ts.getDecorators(node) ?? []) : (node.modifiers ?? []).filter((m) => m.kind === ts.SyntaxKind.Decorator);
+  for (const mod of mods) {
+    const expr = mod.expression;
+    if (!ts.isCallExpression(expr) || !ts.isIdentifier(expr.expression) || !componentLocals.has(expr.expression.text)) continue;
+    const out = { selector: null, templateUrl: null, templateText: null, standalone: null, imports: [] };
+    const arg = expr.arguments[0];
+    if (!arg || !ts.isObjectLiteralExpression(arg)) return out;
+    for (const p of arg.properties) {
+      if (!ts.isPropertyAssignment(p)) continue;
+      const key = ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) ? p.name.text : null;
+      const v = p.initializer;
+      if (key === "selector" && (ts.isStringLiteral(v) || ts.isNoSubstitutionTemplateLiteral(v))) out.selector = v.text;
+      else if (key === "templateUrl" && (ts.isStringLiteral(v) || ts.isNoSubstitutionTemplateLiteral(v))) out.templateUrl = v.text;
+      else if (key === "template" && (ts.isStringLiteral(v) || ts.isNoSubstitutionTemplateLiteral(v))) out.templateText = v.text;
+      else if (key === "standalone") {
+        if (v.kind === ts.SyntaxKind.TrueKeyword) out.standalone = true;
+        else if (v.kind === ts.SyntaxKind.FalseKeyword) out.standalone = false;
+      } else if (key === "imports" && ts.isArrayLiteralExpression(v)) {
+        // Simple identifiers only. A property-access entry (Ns.X) has no single local binding to match.
+        for (const el of v.elements) {
+          if (ts.isIdentifier(el)) out.imports.push(el.text);
+        }
+      }
+    }
+    return out;
   }
   return null;
 }

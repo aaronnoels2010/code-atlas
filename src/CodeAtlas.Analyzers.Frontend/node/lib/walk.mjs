@@ -4,7 +4,7 @@
 const AXIOS_VERBS = new Set(["get", "post", "put", "delete", "patch"]);
 
 export function walkFile(ts, sf, ownerMap) {
-  const out = { maxDepth: 0, calls: [], news: [], http: [], dynamicImports: [] };
+  const out = { maxDepth: 0, calls: [], news: [], http: [], dynamicImports: [], jsx: [] };
   const nodes = [sf];
   const depths = [1];
   const owners = [null];
@@ -26,6 +26,13 @@ export function walkFile(ts, sf, ownerMap) {
       }
     } else if (ts.isNewExpression(node)) {
       out.news.push({ node, owner });
+    } else if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      const tagName = node.tagName;
+      let root = tagName;
+      while (ts.isPropertyAccessExpression(root)) root = root.expression;
+      if (ts.isIdentifier(root) && root.text.length > 0 && root.text[0] >= "A" && root.text[0] <= "Z") {
+        out.jsx.push({ node: tagName, owner });
+      }
     }
     ts.forEachChild(node, (child) => {
       nodes.push(child);

@@ -13,6 +13,7 @@ public sealed class FrontendAnalyzer : IAnalyzer
     private const int MinimumNodeMajor = 18;
     private const string TypeScript = "typescript";
     private const string Vue = "vue";
+    private const string AngularTemplate = "angular-template";
 
     private static readonly FrontendOptions Defaults = new();
 
@@ -32,7 +33,7 @@ public sealed class FrontendAnalyzer : IAnalyzer
     public string Id => FrontendTexts.Extractor;
     public string Version => FrontendTexts.Version;
 
-    public bool CanAnalyze(WorkOrder order) => order.Files.Any(IsFrontend);
+    public bool CanAnalyze(WorkOrder order) => order.Files.Any(f => f.Language is TypeScript or Vue);
 
     public GraphFragment Analyze(WorkOrder order, CancellationToken ct = default)
     {
@@ -50,7 +51,7 @@ public sealed class FrontendAnalyzer : IAnalyzer
         if (toolchain is null) return Failure(FrontendTexts.ToolchainMissingCode, FrontendTexts.ToolchainMissingMessage);
 
         var vueFiles = files.Where(f => f.Language == Vue).ToList();
-        var sent = toolchain.HasVueSfc ? files : files.Where(f => f.Language == TypeScript).ToList();
+        var sent = toolchain.HasVueSfc ? files : files.Where(f => f.Language != Vue).ToList();
         string? vueSfc = null;
         var fragment = sent.Count == 0 ? Empty([]) : RunNode(order, node, toolchain, sent, out vueSfc, ct);
         if (vueFiles.Count == 0 || (toolchain.HasVueSfc && vueSfc is not null)) return fragment;
@@ -127,7 +128,7 @@ public sealed class FrontendAnalyzer : IAnalyzer
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static bool IsFrontend(ScannedFile f) => f.Language is TypeScript or Vue;
+    private static bool IsFrontend(ScannedFile f) => f.Language is TypeScript or Vue or AngularTemplate;
 
     private static Diagnostic Diag(string code, string message) => new(code, message, null, FrontendTexts.Extractor);
 

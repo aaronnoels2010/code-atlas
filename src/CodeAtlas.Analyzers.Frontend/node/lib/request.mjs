@@ -2,7 +2,7 @@
 export class RequestError extends Error {}
 
 export const DEFAULT_LIMITS = Object.freeze({ maxFileBytes: 1048576, maxFiles: 20000, maxCalls: 20000, maxDiagnosticsPerCode: 200, deadlineMs: 240000, maxTotalBytes: 8388608, maxAnswerBytes: 50331648, maxImportsPerFile: 5000, maxTotalImports: 200000 });
-const LANGUAGES = new Set(["typescript", "vue"]);
+const LANGUAGES = new Set(["typescript", "vue", "angular-template"]);
 const isAbsolutePath = (p) => typeof p === "string" && (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\"));
 
 export function parseRequest(text) {
@@ -21,7 +21,7 @@ export function parseRequest(text) {
     if (f === null || typeof f !== "object" || typeof f.path !== "string" || f.path === "" || f.path.includes("\0")) {
       throw new RequestError(`files[${i}].path must be a non-empty string`);
     }
-    if (!LANGUAGES.has(f.language)) throw new RequestError(`files[${i}].language must be typescript or vue`);
+    if (!LANGUAGES.has(f.language)) throw new RequestError(`files[${i}].language must be typescript, vue or angular-template`);
     return { path: f.path, language: f.language };
   });
   const limits = { ...DEFAULT_LIMITS };

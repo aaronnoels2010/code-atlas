@@ -29,7 +29,7 @@ public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyD
 
     private static readonly HashSet<string> BuiltInExtensions = new(StringComparer.Ordinal)
     {
-        ".cbl", ".cob", ".cobol", ".cpy", ".copy", ".pco", ".cs", ".js", ".mjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".aspx", ".ascx", ".master", ".asax", ".svc", ".razor", ".cshtml", ".xaml", ".csproj",
+        ".cbl", ".cob", ".cobol", ".cpy", ".copy", ".pco", ".cs", ".js", ".mjs", ".ts", ".tsx", ".mts", ".cts", ".jsx", ".html", ".vue", ".aspx", ".ascx", ".master", ".asax", ".svc", ".razor", ".cshtml", ".xaml", ".csproj",
     };
 
     private static readonly HashSet<string> BuiltInLanguages = new(StringComparer.Ordinal)

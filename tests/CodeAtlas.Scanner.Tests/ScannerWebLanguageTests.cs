@@ -39,6 +39,28 @@ public sealed class ScannerWebLanguageTests
         Assert.Equal([("ui/App.vue", "vue"), ("ui/a.mts", "typescript"), ("ui/b.cts", "typescript")], files);
     }
 
+    [Fact]
+    public void Jsx_and_html_files_get_their_built_in_language()
+    {
+        using var t = new Temp();
+        t.Write("web/App.jsx", "export function App() { return null; }");
+        t.Write("web/app.component.html", "<app-root/>");
+
+        var files = RepositoryScanner.Scan(t.Root).Files.Select(f => (f.Path, f.Language)).ToList();
+
+        Assert.Equal([("web/App.jsx", "typescript"), ("web/app.component.html", "angular-template")], files);
+    }
+
+    [Theory]
+    [InlineData("""{"languages":{".jsx":"other"}}""")]
+    [InlineData("""{"languages":{".html":"other"}}""")]
+    public void Config_cannot_remap_the_jsx_or_html_extensions(string json)
+    {
+        using var t = new Temp();
+        t.Write(RepoConfig.FileName, json);
+        Assert.Equal("CFG006", Assert.Throws<RepoConfigException>(() => RepoConfig.Load(t.Root)).Code);
+    }
+
     [Theory]
     [InlineData("""{"languages":{".vue":"other"}}""")]
     [InlineData("""{"languages":{".mts":"other"}}""")]
