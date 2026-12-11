@@ -3,6 +3,7 @@
     <Project Path="src/CodeAtlas.Analyzers.CSharp/CodeAtlas.Analyzers.CSharp.csproj" />
     <Project Path="src/CodeAtlas.Analyzers.Web/CodeAtlas.Analyzers.Web.csproj" />
     <Project Path="src/CodeAtlas.Analyzers.Cobol/CodeAtlas.Analyzers.Cobol.csproj" />
+    <Project Path="src/CodeAtlas.Analyzers.Jcl/CodeAtlas.Analyzers.Jcl.csproj" />
     <Project Path="src/CodeAtlas.Analyzers.Frontend/CodeAtlas.Analyzers.Frontend.csproj" />
     <Project Path="src/CodeAtlas.Cli/CodeAtlas.Cli.csproj" />
     <Project Path="src/CodeAtlas.Core/CodeAtlas.Core.csproj" />
@@ -15,6 +16,7 @@
     <Project Path="tests/CodeAtlas.Analyzers.CSharp.Tests/CodeAtlas.Analyzers.CSharp.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Analyzers.Web.Tests/CodeAtlas.Analyzers.Web.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Analyzers.Cobol.Tests/CodeAtlas.Analyzers.Cobol.Tests.csproj" />
+    <Project Path="tests/CodeAtlas.Analyzers.Jcl.Tests/CodeAtlas.Analyzers.Jcl.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Analyzers.Frontend.Tests/CodeAtlas.Analyzers.Frontend.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Cli.Tests/CodeAtlas.Cli.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Core.Tests/CodeAtlas.Core.Tests.csproj" />

@@ -7,6 +7,7 @@
     <ProjectReference Include="..\CodeAtlas.Analyzers.Web\CodeAtlas.Analyzers.Web.csproj" />
     <ProjectReference Include="..\CodeAtlas.Analyzers.Frontend\CodeAtlas.Analyzers.Frontend.csproj" />
     <ProjectReference Include="..\CodeAtlas.Analyzers.Cobol\CodeAtlas.Analyzers.Cobol.csproj" />
+    <ProjectReference Include="..\CodeAtlas.Analyzers.Jcl\CodeAtlas.Analyzers.Jcl.csproj" />
     <ProjectReference Include="..\CodeAtlas.Linkers\CodeAtlas.Linkers.csproj" />
     <ProjectReference Include="..\CodeAtlas.Isolation\CodeAtlas.Isolation.csproj" />
     <ProjectReference Include="..\CodeAtlas.Mcp\CodeAtlas.Mcp.csproj" />

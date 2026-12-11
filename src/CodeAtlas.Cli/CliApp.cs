@@ -3,6 +3,7 @@ using System.Text;
 using CodeAtlas.Analyzers.Cobol;
 using CodeAtlas.Analyzers.CSharp;
 using CodeAtlas.Analyzers.Frontend;
+using CodeAtlas.Analyzers.Jcl;
 using CodeAtlas.Analyzers.Web;
 using CodeAtlas.Core;
 using CodeAtlas.Isolation;
@@ -15,7 +16,7 @@ namespace CodeAtlas.Cli;
 /// <summary>The analyzers and linkers <c>scan</c> runs. Internal test seam; the public entry points use <see cref="Default"/>.</summary>
 internal sealed record ScanPipeline(IReadOnlyList<IAnalyzer> Analyzers, IReadOnlyList<ILinker> Linkers)
 {
-    public static ScanPipeline Default => new([new CSharpAnalyzer(), new WebFormsAnalyzer(), new JsHttpAnalyzer(), new FrontendAnalyzer(), new CobolAnalyzer()], [new HttpRouteLinker()]);
+    public static ScanPipeline Default => new([new CSharpAnalyzer(), new WebFormsAnalyzer(), new JsHttpAnalyzer(), new FrontendAnalyzer(), new CobolAnalyzer(), new JclAnalyzer()], [new HttpRouteLinker(), new JclLinker()]);
 }
 
 public static class CliApp
@@ -268,7 +269,15 @@ public static class CliApp
         var (merged, analyzerConflicts) = builder.BuildLenient();
         var (linked, linkerConflicts) = LinkerRunner.Run(merged, pipeline.Linkers, ct);
         var conflicted = analyzerConflicts.Union(linkerConflicts).Order(StringComparer.Ordinal).ToList();
-        foreach (var linker in pipeline.Linkers) versions[CliTexts.LinkerKeyPrefix + linker.Id] = linker.Version;
+        foreach (var linker in pipeline.Linkers)
+        {
+            // http-routes is always recorded, so old snapshot IDs keep their value. A later linker is recorded only when it adds output.
+            var extractor = "link:" + linker.Id;
+            var contributed = linked.Nodes.Any(n => n.Extractor == extractor)
+                || linked.Edges.Any(e => e.Extractor == extractor)
+                || linked.Diagnostics.Any(d => d.Extractor == extractor);
+            if (linker.Id == "http-routes" || contributed) versions[CliTexts.LinkerKeyPrefix + linker.Id] = linker.Version;
+        }
 
         var (graph, notes) = GraphRepair.Repair(linked);
         var repairs = RepairDiagnostics(conflicted, notes);

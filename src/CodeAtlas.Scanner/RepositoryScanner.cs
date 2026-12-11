@@ -228,6 +228,7 @@ internal static class Languages
     private static string BuiltIn(string ext) => ext switch
     {
         ".cbl" or ".cob" or ".cobol" or ".cpy" or ".copy" or ".pco" => "cobol",
+        ".jcl" => "jcl",
         ".cs" => "csharp",
         ".js" or ".mjs" => "javascript",
         ".ts" or ".tsx" or ".mts" or ".cts" or ".jsx" => "typescript",

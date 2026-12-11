@@ -29,12 +29,12 @@ public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyD
 
     private static readonly HashSet<string> BuiltInExtensions = new(StringComparer.Ordinal)
     {
-        ".cbl", ".cob", ".cobol", ".cpy", ".copy", ".pco", ".cs", ".js", ".mjs", ".ts", ".tsx", ".mts", ".cts", ".jsx", ".html", ".vue", ".aspx", ".ascx", ".master", ".asax", ".svc", ".razor", ".cshtml", ".xaml", ".csproj",
+        ".cbl", ".cob", ".cobol", ".cpy", ".copy", ".pco", ".jcl", ".cs", ".js", ".mjs", ".ts", ".tsx", ".mts", ".cts", ".jsx", ".html", ".vue", ".aspx", ".ascx", ".master", ".asax", ".svc", ".razor", ".cshtml", ".xaml", ".csproj",
     };
 
     private static readonly HashSet<string> BuiltInLanguages = new(StringComparer.Ordinal)
     {
-        "cobol", "csharp", "javascript", "typescript", "vue", "webforms-markup", "razor", "xaml", "msbuild", Scanner.Languages.Unknown,
+        "cobol", "jcl", "csharp", "javascript", "typescript", "vue", "webforms-markup", "razor", "xaml", "msbuild", Scanner.Languages.Unknown,
     };
 
     public bool IsEmpty => Ignore.Count == 0 && Languages.Count == 0 && Analyzers.Count == 0;

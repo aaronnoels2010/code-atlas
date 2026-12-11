@@ -61,10 +61,23 @@ public sealed class ScannerWebLanguageTests
         Assert.Equal("CFG006", Assert.Throws<RepoConfigException>(() => RepoConfig.Load(t.Root)).Code);
     }
 
+    [Fact]
+    public void Jcl_files_get_the_jcl_built_in_language()
+    {
+        using var t = new Temp();
+        t.Write("jobs/BASIC.jcl", "//MYJOB JOB ACCT");
+
+        var files = RepositoryScanner.Scan(t.Root).Files.Select(f => (f.Path, f.Language)).ToList();
+
+        Assert.Equal([("jobs/BASIC.jcl", "jcl")], files);
+    }
+
     [Theory]
     [InlineData("""{"languages":{".vue":"other"}}""")]
     [InlineData("""{"languages":{".mts":"other"}}""")]
     [InlineData("""{"languages":{".cts":"other"}}""")]
+    [InlineData("""{"languages":{".jcl":"other"}}""")]
+    [InlineData("""{"languages":{".xyz":"jcl"}}""")]
     [InlineData("""{"languages":{".svelte":"vue"}}""")]
     public void Config_cannot_remap_the_new_built_in_extensions_or_use_the_vue_language_name(string json)
     {
