@@ -72,6 +72,78 @@ test("React Router: Route elements become endpoint nodes with a references edge 
   assert.ok(!json.nodes.some((n) => n.id.includes("undefined")));
 });
 
+const ROUTER_OBJECT_FILES = {
+  "src/main.tsx": `import { RouterProvider } from "react-router";\nimport { router } from "./router";\nimport { createRoot } from "react-dom/client";\ncreateRoot(document.getElementById("root")!).render(<RouterProvider router={router} />);\n`,
+  "src/router.ts": `import { createBrowserRouter } from "react-router";\nimport { Root } from "./Root";\nimport { Home } from "./pages/Home";\nimport { UserPage } from "./pages/UserPage";\nimport { ROUTES } from "./shared/constants/routes";\nexport const router = createBrowserRouter([{ Component: Root, children: [{ index: true, Component: Home }, { path: ROUTES.USER.PATH, Component: UserPage }, { path: "/plain", Component: Home }] }]);\n`,
+  "src/shared/constants/routes.ts": `export const ROUTES = { USER: { PATH: "/users/:id" } } as const;\n`,
+  "src/Root.tsx": `export function Root() { return <main />; }\n`,
+  "src/pages/Home.tsx": `export function Home() { return <p>Home</p>; }\n`,
+  "src/pages/UserPage.tsx": `export function UserPage() { return <p>User</p>; }\n`,
+};
+
+test("React data router: route objects with constant and literal paths become endpoint nodes", () => {
+  const json = go(ROUTER_OBJECT_FILES);
+  const users = nodeOf(json, "route::/users/:id@src/router.ts");
+  assert.ok(users, JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.equal(users.kind, "endpoint");
+  assert.equal(users.facets["ui.framework"], "react-router");
+  assert.ok(edge(json, "route::/users/:id@src/router.ts", "references", "ts::src/pages/UserPage.tsx#UserPage"), JSON.stringify(json.edges));
+  assert.ok(nodeOf(json, "route::/plain@src/router.ts"));
+  assert.ok(edge(json, "route::/plain@src/router.ts", "references", "ts::src/pages/Home.tsx#Home"));
+  const index = nodeOf(json, "route::(index)#1@src/router.ts");
+  assert.ok(index, JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.equal(index.facets["ui.route"], "");
+  assert.equal(index.name, "(index)");
+  const layout = nodeOf(json, "route::(layout)#1@src/router.ts");
+  assert.ok(layout, JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.ok(edge(json, "route::(layout)#1@src/router.ts", "references", "ts::src/Root.tsx#Root"));
+});
+
+test("React data router: a template-constant path resolves through the const object", () => {
+  const json = go({
+    "src/router.ts": `import { createBrowserRouter } from "react-router";\nimport { ROUTES } from "./shared/constants/routes";\nimport { Page } from "./Page";\nexport const router = createBrowserRouter([{ path: ROUTES.BASE.OVERVIEW, Component: Page }]);\n`,
+    "src/shared/constants/routes.ts": `const BASE = "/base";\nexport const ROUTES = { BASE: { OVERVIEW: \`\${BASE}/overview\` } };\n`,
+    "src/Page.tsx": `export function Page() { return <p>P</p>; }\n`,
+  });
+  const route = nodeOf(json, "route::/base/overview@src/router.ts");
+  assert.ok(route, JSON.stringify(json.nodes.map((n) => n.id)));
+  assert.ok(edge(json, "route::/base/overview@src/router.ts", "references", "ts::src/Page.tsx#Page"));
+});
+
+test("Angular and Vue shaped route objects become endpoint nodes", () => {
+  const angular = go({
+    "src/app/app.routes.ts": `import { Routes } from "@angular/router";\nimport { AdminPage } from "./admin.page";\nexport const routes: Routes = [{ path: "admin", component: AdminPage }];\n`,
+    "src/app/admin.page.ts": `import { Component } from "@angular/core";\n@Component({ selector: "app-admin", standalone: true, template: "" })\nexport class AdminPage {}\n`,
+  });
+  const ng = nodeOf(angular, "route::admin@src/app/app.routes.ts");
+  assert.ok(ng, JSON.stringify(angular.nodes.map((n) => n.id)));
+  assert.equal(ng.facets["ui.framework"], "angular-router");
+  assert.ok(edge(angular, "route::admin@src/app/app.routes.ts", "references", "ts::src/app/admin.page.ts#AdminPage"), JSON.stringify(angular.edges));
+
+  const vue = go({
+    "src/router.ts": `import { createRouter, createWebHistory } from "vue-router";\nimport VPage from "./pages/VPage.vue";\nexport const router = createRouter({ history: createWebHistory(), routes: [{ path: "/v", component: VPage }] });\n`,
+    "src/pages/VPage.vue": `<template><p>V</p></template>\n`,
+  });
+  const v = nodeOf(vue, "route::/v@src/router.ts");
+  assert.ok(v, JSON.stringify(vue.nodes.map((n) => n.id)));
+  assert.equal(v.facets["ui.framework"], "vue-router");
+  assert.ok(edge(vue, "route::/v@src/router.ts", "references", "vue::src/pages/VPage.vue"), JSON.stringify(vue.edges));
+});
+
+test("Object routes: a path-only navigation item in a router-imported file gives no endpoint node", () => {
+  const json = go({
+    "src/Layout.tsx": `import { Link } from "react-router";\nconst items = [{ path: "/nav", icon: Link, label: "Nav" }];\nexport function Layout() { return <nav>{items.length}</nav>; }\n`,
+  });
+  assert.ok(!json.nodes.some((n) => n.kind === "endpoint"), JSON.stringify(json.nodes.map((n) => n.id)));
+});
+
+test("Object routes without a router import give no endpoint node", () => {
+  const json = go({
+    "src/a.ts": `class Page {}\nexport const cfg = [{ path: "/x", component: Page }];\n`,
+  });
+  assert.ok(!json.nodes.some((n) => n.kind === "endpoint"), JSON.stringify(json.nodes.map((n) => n.id)));
+});
+
 test("React Router: a local Route component without a react-router import gives no route node", () => {
   const json = go({
     "src/App.tsx": `function Route() { return null; }\nexport function App() { return <Route path="/local" element={<div />} />; }\n`,

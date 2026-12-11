@@ -117,6 +117,80 @@ test("jsconfig.json is used when there is no tsconfig.json", () => {
   assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::lib/q.ts"));
 });
 
+test("solution tsconfig: references supply baseUrl and paths when the root has none", () => {
+  const { json } = analyze({
+    "tsconfig.json": '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }',
+    "tsconfig.app.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "~/*": ["src/*"] } } }',
+    "src/a.ts": "import { q } from '~/util/q'\n",
+    "src/util/q.ts": "export const q = 1\n",
+  });
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::src/util/q.ts"), JSON.stringify(json.edges));
+  assert.deepEqual(json.diagnostics, []);
+});
+
+test("tsconfig references: a root path key wins over the referenced key", () => {
+  const { json } = analyze({
+    "tsconfig.json": '{ "references": [{ "path": "./tsconfig.app.json" }], "compilerOptions": { "baseUrl": ".", "paths": { "@x/*": ["a/*"] } } }',
+    "tsconfig.app.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@x/*": ["b/*"], "@y/*": ["b/*"] } } }',
+    "src/a.ts": "import { q } from '@x/q'\nimport { r } from '@y/r'\n",
+    "a/q.ts": "export const q = 1\n",
+    "b/q.ts": "export const q = 2\n",
+    "b/r.ts": "export const r = 3\n",
+  });
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::a/q.ts"));
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::b/r.ts"));
+});
+
+test("tsconfig references: an invalid referenced config gives one diagnostic for that file, root keys stay", () => {
+  const { json } = analyze({
+    "tsconfig.json": '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }], "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"], "@x/*": ["lib/*"] } } }',
+    "tsconfig.app.json": "{ not json",
+    "src/a.ts": "import { q } from '@/util/q'\nimport { r } from '@x/r'\n",
+    "src/util/q.ts": "export const q = 1\n",
+    "lib/r.ts": "export const r = 2\n",
+  });
+  const d = diag(json, "frontend.tsconfig-invalid");
+  assert.equal(d.length, 1, JSON.stringify(json.diagnostics));
+  assert.equal(d[0].path, "tsconfig.app.json");
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::src/util/q.ts"), "default alias still works");
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::lib/r.ts"), "root paths key survives the bad reference");
+});
+
+test("tsconfig references: folder form and subfolder baseUrl rewrite", () => {
+  const { json } = analyze({
+    "tsconfig.json": '{ "references": [{ "path": "./app" }], "compilerOptions": { "baseUrl": ".", "paths": { "@x/*": ["a/*"] } } }',
+    "app/tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@s/*": ["lib/*"] } } }',
+    "src/a.ts": "import { q } from '@s/q'\nimport { r } from '@x/r'\n",
+    "app/lib/q.ts": "export const q = 1\n",
+    "a/r.ts": "export const r = 2\n",
+  });
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::app/lib/q.ts"), JSON.stringify(json.edges));
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::a/r.ts"));
+  assert.deepEqual(diag(json, "frontend.tsconfig-invalid"), []);
+});
+
+test("tsconfig references: a reference outside the repo is skipped silently", () => {
+  const { json } = analyze({
+    "tsconfig.json": '{ "files": [], "references": [{ "path": "../outside.json" }] }',
+    "src/a.ts": "import { q } from '@/util/q'\n",
+    "src/util/q.ts": "export const q = 1\n",
+  });
+  assert.deepEqual(diag(json, "frontend.tsconfig-invalid"), []);
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::src/util/q.ts"));
+});
+
+test("tsconfig references: a subfolder config without baseUrl merges folder-relative paths", () => {
+  const { json } = analyze({
+    "tsconfig.json": '{ "references": [{ "path": "./app/tsconfig.json" }], "compilerOptions": { "baseUrl": ".", "paths": { "@x/*": ["a/*"] } } }',
+    "app/tsconfig.json": '{ "compilerOptions": { "paths": { "@s/*": ["lib/*"] } } }',
+    "src/a.ts": "import { q } from '@s/q'\nimport { r } from '@x/r'\n",
+    "app/lib/q.ts": "export const q = 1\n",
+    "a/r.ts": "export const r = 2\n",
+  });
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::app/lib/q.ts"), JSON.stringify(json.edges));
+  assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::a/r.ts"));
+});
+
 test("tsconfig extends and other options are ignored", () => {
   const { json } = analyze({ "tsconfig.json": '{ "extends": "./base.json", "compilerOptions": { "strict": true, "baseUrl": "." } }', "src/a.ts": "import { q } from 'src/q'\n", "src/q.ts": "export const q = 1\n" });
   assert.ok(edge(json, "file::src/a.ts", "depends_on", "file::src/q.ts"), "baseUrl is used");

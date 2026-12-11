@@ -2,7 +2,7 @@
 
 Repo:        /Users/aaron.noels/DEV/code-atlas (greenfield since 2026-12-07; first code from run 20261207-phase0-csharp-skeleton)
 Stack:       C# on .NET 10 (SDK 10.0.300 pinned in global.json), xunit, Roslyn (Microsoft.CodeAnalysis.CSharp 5.12.0)
-Verify:      dotnet test CodeAtlas.slnx -> pass (2,281 tests, 0 failed, at the end of run 20261211-frontend-entrypoints on 2026-12-11; Cobol 704, Jcl 34, Mcp 43, Core 226, Frontend 170; node tests 169 pass; 0 warnings; TreatWarningsAsErrors is on)
+Verify:      dotnet test CodeAtlas.slnx -> pass (2,282 tests, 0 failed, at the end of run 20261211-router-objects-alias on 2026-12-11; Cobol 704, Jcl 34, Mcp 43, Core 226, Frontend 171; node tests 180 pass; 0 warnings; TreatWarningsAsErrors is on)
 Baseline:    none red
 Protected:   none
 Runner:      factory (distribution install in ~/.factory; command `factory doctor` passes; agent-session form `node ~/.factory/scripts/factory.mjs doctor`)

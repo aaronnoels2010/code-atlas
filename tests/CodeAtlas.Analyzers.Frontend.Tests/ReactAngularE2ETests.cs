@@ -108,6 +108,30 @@ public class ReactAngularE2ETests
     }
 
     [Fact]
+    public void Router_objects_fixture_gives_route_endpoints()
+    {
+        var f = AnalyzeFixture("router-objects",
+            ("src/main.tsx", "typescript"), ("src/router.ts", "typescript"),
+            ("src/shared/constants/routes.ts", "typescript"),
+            ("src/pages/Home.tsx", "typescript"), ("src/pages/UserPage.tsx", "typescript"));
+        var users = f.Nodes.Single(n => n.Id == "route::/users/:id@src/router.ts");
+        Assert.Equal(NodeKinds.Endpoint, users.Kind);
+        Assert.Equal("/users/:id", users.Facets["ui.route"]);
+        Assert.Equal("react-router", users.Facets["ui.framework"]);
+        Assert.NotNull(Find(f, "route::/users/:id@src/router.ts", EdgeKinds.References, "ts::src/pages/UserPage.tsx#UserPage"));
+        Assert.NotNull(Find(f, "route::(layout)#1@src/router.ts", EdgeKinds.References, "ts::src/router.ts#Root"));
+        Assert.NotNull(Find(f, "route::(index)#1@src/router.ts", EdgeKinds.References, "ts::src/pages/Home.tsx#Home"));
+        Assert.NotNull(Find(f, "route::*@src/router.ts", EdgeKinds.References, "ts::src/router.ts#NotFound"));
+
+        var builder = new GraphBuilder();
+        builder.Add(f);
+        var points = FlowQueries.EntryPoints(new InMemoryGraphQuery(builder.Build()));
+        Assert.Contains(points, p => p.Id == "route::/users/:id@src/router.ts");
+        Assert.Contains(points, p => p.Id == "route::(layout)#1@src/router.ts");
+        Assert.DoesNotContain(points, p => p.Id == "ts::src/pages/Home.tsx#Home");
+    }
+
+    [Fact]
     public void Html_only_order_does_not_trigger_the_analyzer()
     {
         var a = new FrontendAnalyzer();

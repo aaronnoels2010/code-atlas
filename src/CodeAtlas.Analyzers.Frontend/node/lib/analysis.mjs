@@ -85,8 +85,11 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
   let options;
   let resolve;
   const buildConfig = (pathOptions) => {
-    options = buildOptions(ts, realRoot, pathOptions.invalid ? {} : pathOptions);
-    resolve = createResolver({ ts, host, options, pathOptions: pathOptions.invalid ? {} : pathOptions, fileByAbs, skippedByAbs });
+    // A referenced config can be invalid while the root result stays usable: keep its keys,
+    // drop only the invalid marker. A fully invalid root config carries no keys either way.
+    const { invalid, ...usable } = pathOptions;
+    options = buildOptions(ts, realRoot, usable);
+    resolve = createResolver({ ts, host, options, pathOptions: usable, fileByAbs, skippedByAbs });
   };
   phase("config", () => {
     const pathOptions = loadPathOptions(ts, host, realRoot);
@@ -157,6 +160,7 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
   const callItems = [];
   const jsxItems = [];
   const routeItems = [];
+  const emptyRouteCounts = new Map();
   const newItems = [];
   const pathSet = new Set(entries.map((e) => e.path));
   for (const e of entries) graph.addNode({ id: `file::${e.path}`, kind: "file", name: baseName(e.path), span: null, facets: { "core.language": e.language } });
@@ -251,14 +255,29 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
       for (const c of walked.calls) callItems.push({ entry: e, ...c });
       for (const j of walked.jsx) jsxItems.push({ entry: e, ...j });
       for (const r of walked.routes ?? []) {
-        routeItems.push({ entry: e, ...r });
-        // The route node needs no checker. Emit it in the parse phase so a checker
+        const item = r.path !== undefined
+          ? { pathText: r.path, pathNode: null, componentNode: r.elementNode, framework: "react-router", isIndex: false, node: r.node, owner: r.owner }
+          : r;
+        // Assign the empty-path ordinal before the item is copied into routeItems.
+        if (item.pathText === "") {
+          const key = `${e.path}|${item.isIndex ? "index" : "layout"}`;
+          item.emptyOrdinal = (emptyRouteCounts.get(key) ?? 0) + 1;
+          emptyRouteCounts.set(key, item.emptyOrdinal);
+        }
+        routeItems.push({ entry: e, ...item });
+        // A literal-path route node needs no checker. Emit it in the parse phase so a checker
         // failure or an expired deadline in the checker phase cannot delete the route.
-        graph.addNode({
-          id: `route::${r.path}@${e.path}`, kind: "endpoint", name: r.path,
-          span: span(ts, sf, e.path, r.node),
-          facets: { "ui.route": r.path, "ui.framework": "react-router", "core.language": "typescript" },
-        });
+        // A constant path (pathNode) emits in the checker phase after resolution.
+        // An empty path (index or layout route) gets a display name: node names must not be empty.
+        if (item.pathText !== null) {
+          const idPath = item.pathText === "" ? `${item.isIndex ? "(index)" : "(layout)"}#${item.emptyOrdinal}` : item.pathText;
+          graph.addNode({
+            id: `route::${idPath}@${e.path}`, kind: "endpoint",
+            name: item.pathText === "" ? (item.isIndex ? "(index)" : "(layout)") : item.pathText,
+            span: span(ts, sf, e.path, item.node),
+            facets: { "ui.route": item.pathText, "ui.framework": item.framework, "core.language": "typescript" },
+          });
+        }
       }
       for (const n of walked.news) newItems.push({ entry: e, ...n });
     }
@@ -470,22 +489,121 @@ export function analyze(request, { ts, sfc, hooks = {} }) {
         itemFailed(entry, "new expression", err);
       }
     }
-    for (const { entry, path: routePath, elementNode } of routeItems) {
-      if (expired()) break;
-      if (!elementNode) continue;
-      const routeId = `route::${routePath}@${entry.path}`;
+    const resolveConstantPath = (node, depth = 0) => {
+      if (depth > 8 || !node) return null;
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+      if (ts.isTemplateExpression(node)) {
+        let text = node.head.text;
+        for (const spanNode of node.templateSpans) {
+          const part = resolveConstantPath(spanNode.expression, depth + 1);
+          if (part === null) return null;
+          text += part + spanNode.literal.text;
+        }
+        return text;
+      }
+      if (ts.isIdentifier(node)) {
+        try {
+          const value = checker.getConstantValue(node);
+          if (typeof value === "string") return value;
+        } catch { /* fall through to the declaration initializer */ }
+        let sym = checker.getSymbolAtLocation(node);
+        if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+        const decl = sym?.declarations?.[0];
+        // A mutable binding can change after the read: only a const initializer counts as a constant path.
+        if (!decl?.initializer || !(decl.parent.flags & ts.NodeFlags.Const)) return null;
+        return resolveConstantPath(decl.initializer, depth + 1);
+      }
       try {
-        let sym = checker.getSymbolAtLocation(elementNode);
+        const value = checker.getConstantValue(node);
+        if (typeof value === "string") return value;
+      } catch { /* fall through to the object walk */ }
+      if (!ts.isPropertyAccessExpression(node)) return null;
+      const segments = [];
+      let root = node;
+      while (ts.isPropertyAccessExpression(root)) {
+        segments.unshift(root.name.text);
+        root = root.expression;
+      }
+      if (!ts.isIdentifier(root)) return null;
+      let sym = checker.getSymbolAtLocation(root);
+      if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+      const rootDecl = sym?.declarations?.[0];
+      if (!rootDecl?.initializer || !(rootDecl.parent.flags & ts.NodeFlags.Const)) return null;
+      let cur = rootDecl.initializer;
+      const unwrap = (e) => {
+        while (e && (ts.isAsExpression(e) || ts.isParenthesizedExpression(e))) e = e.expression;
+        return e;
+      };
+      cur = unwrap(cur);
+      for (const seg of segments) {
+        if (!cur || !ts.isObjectLiteralExpression(cur)) return null;
+        const prop = cur.properties.find((p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === seg);
+        if (!prop) return null;
+        cur = unwrap(prop.initializer);
+      }
+      return cur ? resolveConstantPath(cur, depth + 1) : null;
+    };
+    const resolveRepoPath = (fromFile, spec) => {
+      if (spec.startsWith("@/")) return "src/" + spec.slice(2);
+      if (!spec.startsWith(".")) return null;
+      const parts = fromFile.includes("/") ? fromFile.slice(0, fromFile.lastIndexOf("/")).split("/") : [];
+      for (const seg of spec.split("/")) {
+        if (seg === "" || seg === ".") continue;
+        if (seg === "..") {
+          if (parts.pop() === undefined) return null;
+        } else parts.push(seg);
+      }
+      return parts.join("/");
+    };
+    for (const item of routeItems) {
+      const { entry, pathText, pathNode, componentNode, framework, isIndex, node } = item;
+      if (expired()) break;
+      let routePath = pathText;
+      if (routePath === null && pathNode) {
+        try {
+          routePath = resolveConstantPath(pathNode);
+        } catch { /* unresolved constant: no route node */ }
+      }
+      if (routePath === null) continue;
+      let idPath = routePath;
+      if (routePath === "") {
+        if (item.emptyOrdinal === undefined) {
+          const key = `${entry.path}|${isIndex ? "index" : "layout"}`;
+          item.emptyOrdinal = (emptyRouteCounts.get(key) ?? 0) + 1;
+          emptyRouteCounts.set(key, item.emptyOrdinal);
+        }
+        idPath = `${isIndex ? "(index)" : "(layout)"}#${item.emptyOrdinal}`;
+      }
+      const routeId = `route::${idPath}@${entry.path}`;
+      graph.addNode({
+        id: routeId, kind: "endpoint", name: routePath === "" ? (isIndex ? "(index)" : "(layout)") : routePath,
+        span: entry.sf ? span(ts, entry.sf, entry.path, node) : null,
+        facets: { "ui.route": routePath, "ui.framework": framework, "core.language": "typescript" },
+      });
+      if (!componentNode) continue;
+      let emitted = false;
+      try {
+        let sym = checker.getSymbolAtLocation(componentNode);
         if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
         for (const decl of sym?.declarations ?? []) {
           const to = declToId.get(decl) ?? typeDeclToId.get(decl);
           if (to) {
             graph.addEdge(routeId, "references", to, "exact", { "ui.route": routePath });
+            emitted = true;
             break;
           }
         }
       } catch (err) {
-        itemFailed(entry, "JSX route", err);
+        itemFailed(entry, "route", err);
+      }
+      if (!emitted && ts.isIdentifier(componentNode)) {
+        // A default-imported .vue component has no checker declaration in declToId: its graph node is vue::<path>.
+        const imp = (entry.imports ?? []).find((i) => i.bindingDetails?.some((b) => b.local === componentNode.text));
+        const resolved = imp ? resolveRepoPath(entry.path, imp.spec) : null;
+        const vueId = resolved && [resolved, resolved + ".vue", resolved + "/index.vue"]
+          .map((candidate) => `vue::${candidate}`)
+          .find((candidate) => graph.hasNode(candidate));
+        if (vueId) graph.addEdge(routeId, "references", vueId, "exact", { "ui.route": routePath });
       }
     }
     for (const { node, id, entry } of classes) {

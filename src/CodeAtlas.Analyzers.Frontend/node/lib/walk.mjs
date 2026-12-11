@@ -6,6 +6,7 @@ const AXIOS_VERBS = new Set(["get", "post", "put", "delete", "patch"]);
 export function walkFile(ts, sf, ownerMap) {
   const out = { maxDepth: 0, calls: [], news: [], http: [], dynamicImports: [], jsx: [], routes: [] };
   const routeImported = hasReactRouterRouteImport(ts, sf);
+  const routerFrameworkName = routerFramework(ts, sf);
   const nodes = [sf];
   const depths = [1];
   const owners = [null];
@@ -27,6 +28,9 @@ export function walkFile(ts, sf, ownerMap) {
       }
     } else if (ts.isNewExpression(node)) {
       out.news.push({ node, owner });
+    } else if (ts.isObjectLiteralExpression(node) && routerFrameworkName) {
+      const route = routeObjectItem(ts, node, owner);
+      if (route) out.routes.push({ ...route, framework: routerFrameworkName });
     } else if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
       const tagName = node.tagName;
       let root = tagName;
@@ -58,6 +62,59 @@ function hasReactRouterRouteImport(ts, sf) {
     if (ts.isNamedImports(bindings) && bindings.elements.some((el) => (el.propertyName ?? el.name).text === "Route" && el.name.text === "Route")) return true;
   }
   return false;
+}
+
+const ROUTER_FRAMEWORKS = [
+  ["react-router", "react-router"],
+  ["react-router-dom", "react-router"],
+  ["vue-router", "vue-router"],
+  ["@angular/router", "angular-router"],
+];
+
+/** The router package family this file imports from, or null. Any import shape counts for object routes. */
+function routerFramework(ts, sf) {
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+    const spec = st.moduleSpecifier.text;
+    for (const [pkg, label] of ROUTER_FRAMEWORKS)
+      if (spec === pkg || spec.startsWith(pkg + "/")) return label;
+  }
+  return null;
+}
+
+/** An object-literal route: a `path` (or `index: true`) property plus, usually, a component property.
+ * A complex component form keeps the item with a null componentNode. A path expression (constant member
+ * access) keeps a pathNode for checker resolution. */
+function routeObjectItem(ts, node, owner) {
+  let pathText = null;
+  let pathNode = null;
+  let componentNode = null;
+  let isIndex = false;
+  let hasComponent = false;
+  let hasRedirect = false;
+  for (const prop of node.properties) {
+    if (!ts.isPropertyAssignment(prop)) continue;
+    const name = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null;
+    const init = prop.initializer;
+    if (name === "path") {
+      if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) pathText = init.text;
+      else pathNode = init;
+    } else if (name === "index") {
+      if (init.kind === ts.SyntaxKind.TrueKeyword) isIndex = true;
+    } else if (name === "Component" || name === "component" || name === "element") {
+      hasComponent = true;
+      if (ts.isIdentifier(init)) componentNode = init;
+      else if (ts.isJsxSelfClosingElement(init) || ts.isJsxOpeningElement(init)) componentNode = init.tagName;
+    } else if (name === "redirectTo" || name === "redirect") {
+      hasRedirect = true;
+    }
+  }
+  // A path-only object (navigation item, menu entry) is not a route: a component or a redirect must be present.
+  if (!hasComponent && !hasRedirect) return null;
+  // An index route and a pathless layout route (Component plus children, no path) both carry path "".
+  if (pathText === null && pathNode === null && (isIndex || hasComponent)) pathText = "";
+  if (pathText === null && pathNode === null) return null;
+  return { pathText, pathNode, componentNode, isIndex, owner, node };
 }
 
 /** A React Router `<Route path="..." element={<Page />} />`: literal path plus the element component node.
