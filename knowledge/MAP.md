@@ -33,6 +33,14 @@ What this repo is: CodeAtlas, a .NET 10 tool that maps a code base across langua
 
 Details and open questions: `decisions.md`.
 
+## Guides
+
+| Guide | Topic |
+| --- | --- |
+| `cobol-dialects.md` | COBOL dialect settings in `.codeatlas.json` |
+| `ai-harness-install.md` | install the MCP server in an AI harness |
+| `adding-languages.md` | add a language analyzer or change one language |
+
 ## Not here
 
 - No SCIP import and no incremental scan yet (deferred in phase 2).
