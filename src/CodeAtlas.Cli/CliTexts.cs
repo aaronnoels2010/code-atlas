@@ -28,6 +28,7 @@ public static class CliTexts
         "  codeatlas callers <symbol> --snapshot <dir>\n" +
         "  codeatlas callees <symbol> --snapshot <dir>\n" +
         "  codeatlas diff <snapshotA> <snapshotB> [--ignore-moves]\n" +
+        "  codeatlas graph <snapshot> --out <file.html>\n" +
         "  codeatlas mcp [--snapshot <dir>]\n" +
         "  (scan runs each analyzer in its own process; --deadline is the limit in seconds for each one, default 300)\n" +
         "  (scan reads an optional .codeatlas.json in <repo>: extra ignore rules, extension to language names and analyzer settings)\n" +
@@ -58,6 +59,7 @@ public static class CliTexts
     public static string UnknownOption(string command, string option) => $"'{command}' does not accept '{option}'.";
     public static string RepositoryNotFound(string path) => $"Repository directory not found: {path}";
     private const string CorePrefix = "Cannot read snapshot: ";
+    public static string OutputNotWritable(string path, string detail) => $"Cannot write '{path}': {detail}";
     public static string SnapshotUnreadable(string path, string detail) =>
         $"Cannot read snapshot '{path}': {(detail.StartsWith(CorePrefix, StringComparison.Ordinal) ? detail[CorePrefix.Length..] : detail)}";
     public const string DanglingEdgeCode = "scan.dangling-edge-dropped";

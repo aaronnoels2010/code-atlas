@@ -6,6 +6,7 @@ using CodeAtlas.Analyzers.Frontend;
 using CodeAtlas.Analyzers.Jcl;
 using CodeAtlas.Analyzers.Web;
 using CodeAtlas.Core;
+using CodeAtlas.Dashboard;
 using CodeAtlas.Isolation;
 using CodeAtlas.Linkers;
 using CodeAtlas.Mcp;
@@ -56,7 +57,7 @@ public static class CliApp
             return args.Length == 2 ? WorkerMain(args[1], stdin, stdoutStream, stderr, ct) : UsageError;
 
         var command = args[0];
-        if (command is not ("scan" or "search" or "callers" or "callees" or "diff" or "mcp"))
+        if (command is not ("scan" or "search" or "callers" or "callees" or "diff" or "graph" or "mcp"))
         {
             stderr.WriteLine(CliTexts.UnknownCommand(command));
             stderr.WriteLine(CliTexts.Usage);
@@ -69,11 +70,11 @@ public static class CliApp
             return Diff(a, b, ignoreMoves, stdout, stderr);
         }
 
-        var positionalName = command switch { "scan" => "<repo>", "mcp" => null, "search" => "<text>", _ => "<symbol>" };
+        var positionalName = command switch { "scan" => "<repo>", "mcp" => null, "search" => "<text>", "graph" => "<snapshot>", _ => "<symbol>" };
         var scanOptions = ScanFlags.Default;
         var rest = args[1..];
         if (command == "scan" && !TryParseScanFlags(ref rest, stderr, out scanOptions)) return UsageError;
-        var optionName = command == "scan" ? "--out" : "--snapshot";
+        var optionName = command is "scan" or "graph" ? "--out" : "--snapshot";
         var root = Lookup(environment, SnapshotsRootEnvironmentVariable);
         Func<string?, string?> fallback = command switch
         {
@@ -81,7 +82,7 @@ public static class CliApp
             "scan" => repo => root is not null && repo is not null && RepositoryFolderName(repo) is { } name ? Path.Combine(root, name) : null,
             _ => _ => null,
         };
-        if (!TryParse(rest, command, positionalName, optionName, fallback, stderr, out var positional, out var option))
+        if (!TryParse(rest, command, positionalName, optionName, fallback, stderr, out var positional, out var option, command == "graph" ? "file" : "dir"))
             return UsageError;
 
         try
@@ -89,6 +90,7 @@ public static class CliApp
             return command switch
             {
                 "scan" => Scan(positional!, option, ResolvePipeline(pipeline, scanOptions), scanOptions.References, name => Lookup(environment, name), stdout, stderr, ct),
+                "graph" => Graph(positional!, option, stdout, stderr),
                 "mcp" => await Mcp(option, stdin, stdoutStream, ct),
                 _ => Query(command, positional!, option, stdout, stderr),
             };
@@ -176,7 +178,7 @@ public static class CliApp
     }
 
     private static bool TryParse(string[] rest, string command, string? positionalName, string optionName, Func<string?, string?> optionFallback, TextWriter stderr,
-        out string? positional, out string option)
+        out string? positional, out string option, string optionValueName = "dir")
     {
         positional = null;
         option = "";
@@ -185,7 +187,7 @@ public static class CliApp
         {
             if (rest[i] == optionName)
             {
-                if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument(command, optionName + " <dir>")); return false; }
+                if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument(command, $"{optionName} <{optionValueName}>")); return false; }
                 optionValue = rest[++i];
             }
             else if (IsOption(rest[i])) { stderr.WriteLine(CliTexts.UnknownOption(command, rest[i])); return false; }
@@ -194,7 +196,7 @@ public static class CliApp
         }
         if (positionalName is not null && positional is null) { stderr.WriteLine(CliTexts.MissingArgument(command, positionalName)); return false; }
         optionValue ??= optionFallback(positional);
-        if (optionValue is null) { stderr.WriteLine(CliTexts.MissingArgument(command, optionName + " <dir>")); return false; }
+        if (optionValue is null) { stderr.WriteLine(CliTexts.MissingArgument(command, $"{optionName} <{optionValueName}>")); return false; }
         option = optionValue;
         return true;
     }
@@ -402,6 +404,37 @@ public static class CliApp
             .Select(x => $"{x.Confidence}\t{x.Other}\t{(x.Span is null ? CliTexts.NoLocation : $"{x.Span.FilePath}:{x.Span.StartLine}")}")
             .Distinct(StringComparer.Ordinal);
         foreach (var line in lines) stdout.WriteLine(line);
+        return Ok;
+    }
+
+    /// <summary>Writes the self-contained dashboard page for one snapshot. Prints the written path.</summary>
+    private static int Graph(string snapshotDir, string outFile, TextWriter stdout, TextWriter stderr)
+    {
+        Graph graph;
+        SnapshotManifest manifest;
+        try
+        {
+            (graph, manifest) = SnapshotReader.Read(snapshotDir);
+        }
+        catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(CliTexts.SnapshotUnreadable(snapshotDir, e.Message));
+            return Failure;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(outFile));
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(outFile, DashboardHtml.Render(graph, manifest), new UTF8Encoding(false));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.WriteLine(CliTexts.OutputNotWritable(outFile, e.Message));
+            return Failure;
+        }
+
+        stdout.WriteLine(outFile);
         return Ok;
     }
 

@@ -19,7 +19,8 @@ State on 2026-12-09: phase 0 skeleton and phase 2 core (schema `ucg/1`, qualifie
 | `src/CodeAtlas.Linkers` | L1 linkers; `HttpRouteLinker` (`http-routes`) links JS call sites to ASP.NET endpoints; `JclLinker` (`jcl-program`) links JCL `EXEC` program/proc externals to COBOL program and JCL proc nodes by name |
 | `src/CodeAtlas.Isolation` | ADR-003: JSON worker protocol (`WorkerProtocol`), `ProcessAnalyzer` (runs one analyzer in a child process with deadline, output cap, memory cap, process-tree kill), `WorkerHost` (child side), `HostWatcher` (child exits when the host dies), `IsolationTexts`. Test worker: `tests/CodeAtlas.Isolation.TestWorker` |
 | `src/CodeAtlas.Mcp` | `codeatlas-query` MCP server on stdio (hand-rolled JSON-RPC), SymbolResolver; tools: list/search/get_symbol/callers/callees, impact_analysis, get_dependencies, list_diagnostics, diff_snapshots, list_entry_points, trace_flow, find_path (offset paging, limit 1..200) |
-| `src/CodeAtlas.Cli` | `scan [--in-process] [--deadline <s>]` (6 default analyzers: `csharp-roslyn`, `webforms-markup`, `js-http-stub`, `frontend-ts`, `cobol`, `jcl`, each in a child process by default; linkers, validate, write; hidden `__worker <analyzerId>`), `search`, `callers`, `callees`, `diff <a> <b> [--ignore-moves]`, `mcp` |
+| `src/CodeAtlas.Dashboard` | one self-contained HTML page per snapshot (`DashboardHtml.Render`): Flow view (entry points, BFS trace, drill-in with a back stack) is the default, Explorer (kind filters, search, details) is one click away; zoom/pan in both; the template is the embedded `dashboard.html` |
+| `src/CodeAtlas.Cli` | `graph <snapshot> --out <file.html>` writes that page; `scan [--in-process] [--deadline <s>]` (6 default analyzers: `csharp-roslyn`, `webforms-markup`, `js-http-stub`, `frontend-ts`, `cobol`, `jcl`, each in a child process by default; linkers, validate, write; hidden `__worker <analyzerId>`), `search`, `callers`, `callees`, `diff <a> <b> [--ignore-moves]`, `mcp` |
 | `fixtures/web-js` | read-only fixture: ASP.NET controllers (stub attributes) plus `web/app.js` call sites; `README.md` lists the expected linker result |
 | `fixtures/csharp-mixed` | read-only fixture repo: class library, console, ASP.NET Core, legacy WebForms, WinForms, WPF, Functions, tests |
 | `runs/` | factory run records (not committed). Design: `runs/20261207-architecture-plan/ARCHITECTURE-PLAN.md`. Contracts: `runs/20261207-phase0-csharp-skeleton/CONTRACT.md`, extended by `runs/20261208-phase2-ucg-core/CONTRACT.md` |
@@ -31,6 +32,7 @@ State on 2026-12-09: phase 0 skeleton and phase 2 core (schema `ucg/1`, qualifie
 - Frontend toolchain: `npm ci --prefix src/CodeAtlas.Analyzers.Frontend/node`; tests `npm test --prefix src/CodeAtlas.Analyzers.Frontend/node`
 - COBOL dialect: add `analyzers.cobol` to the repo's `.codeatlas.json` (see `cobol-dialects.md`); scan `fixtures/cobol-free` to see a config at work.
 - Query: `... -- callers Lib.Calculator.Add --snapshot <dir>`; MCP: `... -- mcp --snapshot <dir>` (or env `CODEATLAS_SNAPSHOT`)
+- Dashboard: `dotnet run --project src/CodeAtlas.Cli -- graph <snapshot> --out <file.html>`, then open the file. `?view=explorer` opens the Explorer first.
 
 ## Invariants
 
@@ -49,3 +51,5 @@ State on 2026-12-09: phase 0 skeleton and phase 2 core (schema `ucg/1`, qualifie
 - Node Id conflicts (analyzer vs analyzer, analyzer vs linker, linker vs linker) never abort a scan: the first producer wins and `scan.node-conflict` is reported once per Id.
 - Isolation: `scan` runs each default analyzer in its own child process (`--in-process` is the debug and test seam). A hang, crash, garbage answer or memory over cap loses only that analyzer's output for this scan and gives `isolation.worker-timeout | worker-crashed | worker-protocol | worker-memory`; the scan still exits 0. `--deadline` (1..86400 s, default 300) applies to each worker run. Isolated and in-process snapshots have the same ID. Verified on macOS only.
 - Diff reports span-only changes as `moved`, apart from real changes; `--ignore-moves` hides them.
+
+- Dashboard: the page is one self-contained HTML file. The payload is JSON inside a `script type="application/json"` element and uses the default JSON encoder, so repo text cannot close the element. Entry points come from `FlowQueries.EntryPoints` in C# and are embedded; JavaScript does not re-implement the rule. The graph is read-only and no model output is in it.

@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CodeAtlas dashboard — prototype</title>
+<!--
+  PROTOTYPE — throwaway. Three structurally different variants of the graph
+  dashboard, switchable via ?variant=A|B|C (or the bottom bar / arrow keys).
+  A: Explorer  — filter rail, layered graph, details panel.
+  B: Focus     — one node in the centre, neighbours in rings, drawer details.
+  C: Flow      — entry points, BFS trace, path highlighting.
+  Every graph zooms with the wheel (or trackpad pinch), pans with drag,
+  zooms on double-click, and has + / − / reset buttons.
+  Sample data only. No build step. Open this file in a browser.
+-->
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2129; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --accent2: #ffa657;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans); }
+  #app { height: 100vh; overflow: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  input { font: inherit; color: var(--text); background: #0b0f14; border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; outline: none; }
+  input:focus { border-color: var(--accent); }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: #2d333b; border-radius: 5px; }
+
+  /* ---------- shared chrome ---------- */
+  .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .brand { font-weight: 700; letter-spacing: .3px; }
+  .brand span { color: var(--accent); }
+  .badge { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; }
+  .pill { font: 11px var(--mono); border-radius: 999px; padding: 2px 8px; border: 1px solid var(--border); color: var(--muted); }
+  .view-switch { display: flex; gap: 2px; background: #0b0f14; border: 1px solid var(--border); border-radius: 7px; padding: 2px; margin-left: 8px; }
+  .view-switch button { padding: 3px 11px; border-radius: 5px; font-size: 12px; color: var(--muted); }
+  .view-switch button:hover:not(.active) { background: #222a33; color: var(--text); }
+  .view-switch button.active { background: #1f6feb33; color: var(--accent); }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); }
+  .kind { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+
+  /* ---------- variant A ---------- */
+  .a-grid { display: grid; grid-template-columns: 240px 1fr 320px; height: calc(100vh - 57px); }
+  .a-rail, .a-details { border-right: 1px solid var(--border); background: var(--panel); overflow: auto; padding: 14px; }
+  .a-details { border-right: 0; border-left: 1px solid var(--border); }
+  .a-canvas { position: relative; overflow: auto; background: radial-gradient(circle at 50% 0%, #111820 0%, #0d1117 60%); }
+  .a-canvas svg { width: 100%; height: 100%; display: block; }
+  .section-title { font: 11px var(--mono); text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 16px 0 8px; }
+  .section-title:first-child { margin-top: 0; }
+  .filter-row { display: flex; align-items: center; gap: 7px; padding: 3px 0; cursor: pointer; user-select: none; }
+  .filter-row input { accent-color: var(--accent); }
+  .filter-row .count { margin-left: auto; color: var(--muted); font: 11px var(--mono); }
+  .detail-id { font: 11px var(--mono); color: var(--muted); word-break: break-all; margin: 4px 0 10px; }
+  .detail-name { font-size: 15px; font-weight: 650; margin: 0 0 4px; }
+  .facet { display: flex; gap: 6px; font: 11px var(--mono); padding: 2px 0; }
+  .facet .k { color: var(--accent2); }
+  .edge-row { display: flex; align-items: center; gap: 6px; font: 11px var(--mono); padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+  .edge-row:hover { background: #222a33; }
+  .edge-row .arrow { color: var(--muted); }
+  .edge-row .target { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node rect { transition: opacity .15s; }
+  .node:hover rect { stroke: #fff; }
+  .node.dim { opacity: .18; }
+  .node.match rect { stroke: #fff; stroke-width: 2; }
+  .edge { transition: opacity .15s; }
+  .edge.dim { opacity: .07; }
+  .span-line { font: 11px var(--mono); color: var(--muted); margin-bottom: 10px; }
+
+  /* ---------- variant B ---------- */
+  .b-wrap { position: relative; height: calc(100vh - 57px); overflow: hidden; background: radial-gradient(circle at 50% 45%, #131b24 0%, #0d1117 65%); }
+  .b-command { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 8px; align-items: center; background: rgba(22,27,34,.92); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .b-command input { width: 280px; }
+  .b-canvas { position: absolute; inset: 0; }
+  .b-canvas svg { width: 100%; height: 100%; }
+  .b-crumb { position: absolute; top: 16px; left: 16px; z-index: 5; display: flex; align-items: center; gap: 6px; font: 12px var(--mono); color: var(--muted); }
+  .b-crumb b { color: var(--text); font-weight: 600; }
+  .b-drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 340px; background: rgba(22,27,34,.97); border-left: 1px solid var(--border); padding: 16px; overflow: auto; transform: translateX(100%); transition: transform .22s ease; z-index: 6; }
+  .b-drawer.open { transform: translateX(0); }
+  .b-close { position: absolute; top: 10px; right: 12px; color: var(--muted); font-size: 18px; }
+  .b-node circle { transition: opacity .15s; }
+  .b-node:hover circle { stroke: #fff; }
+  .b-node.dim { opacity: .2; }
+  .b-hint { position: absolute; bottom: 18px; left: 18px; color: var(--muted); font: 11px var(--mono); }
+
+  /* ---------- variant C ---------- */
+  .c-grid { display: grid; grid-template-columns: 290px 1fr; height: calc(100vh - 57px); }
+  .c-rail { border-right: 1px solid var(--border); background: var(--panel); overflow: auto; padding: 14px; }
+  .c-main { display: grid; grid-template-rows: 1fr 210px; min-width: 0; }
+  .c-canvas { overflow: auto; background: radial-gradient(circle at 40% 0%, #111820 0%, #0d1117 60%); }
+  .c-canvas svg { width: 100%; height: 100%; display: block; }
+  .c-steps { border-top: 1px solid var(--border); background: var(--panel); overflow: auto; padding: 10px 14px; }
+  .ep-btn { display: block; width: 100%; text-align: left; padding: 7px 9px; border-radius: 6px; border: 1px solid transparent; margin-bottom: 4px; font: 11px var(--mono); }
+  .ep-btn:hover { background: #222a33; }
+  .ep-btn.active { background: #1f6feb22; border-color: #1f6feb66; color: var(--accent); }
+  .ep-kind { color: var(--muted); }
+  .step { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 5px; cursor: pointer; font: 11px var(--mono); }
+  .step:hover { background: #222a33; }
+  .step.active { background: #1f6feb22; }
+  .step .depth { color: var(--muted); width: 22px; text-align: right; }
+  .step .via { color: var(--accent2); }
+  .diag { font: 11px var(--mono); border-left: 2px solid #f85149; padding: 3px 8px; margin-bottom: 6px; color: #ffb3ae; }
+  .stat { display: flex; justify-content: space-between; font: 11px var(--mono); padding: 2px 0; color: var(--muted); }
+  .stat b { color: var(--text); }
+
+  /* ---------- zoom / pan ---------- */
+  .a-canvas, .c-canvas { position: relative; }
+  .a-canvas svg, .b-canvas svg, .c-canvas svg { touch-action: none; cursor: grab; }
+  .a-canvas svg.dragging, .b-canvas svg.dragging, .c-canvas svg.dragging { cursor: grabbing; }
+  .zoom-ui { position: absolute; right: 12px; bottom: 12px; z-index: 10; display: flex; align-items: center; gap: 2px; background: rgba(22,27,34,.92); border: 1px solid var(--border); border-radius: 8px; padding: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.3); }
+  .zoom-ui button { width: 26px; height: 26px; border-radius: 5px; display: grid; place-items: center; font-size: 15px; line-height: 1; }
+  .zoom-ui button:hover { background: #222a33; }
+  .zoom-ui .pct { min-width: 40px; text-align: center; font: 10px var(--mono); color: var(--muted); }
+  .b-wrap .zoom-ui { left: 18px; right: auto; bottom: 18px; }
+  .b-hint { bottom: 62px; }
+
+  /* ---------- switcher ---------- */
+  #switcher { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 100; display: flex; align-items: center; gap: 10px; background: #e6edf3; color: #0d1117; border-radius: 999px; padding: 6px 10px; box-shadow: 0 10px 30px rgba(0,0,0,.45); font: 12px var(--sans); }
+  #switcher button { color: #0d1117; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; }
+  #switcher button:hover { background: #d0d7de; }
+  #switcher .label { min-width: 150px; text-align: center; font-weight: 600; }
+  #switcher .proto { font: 10px var(--mono); text-transform: uppercase; letter-spacing: .8px; opacity: .55; border-right: 1px solid #afb8c1; padding-right: 10px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="switcher">
+  <span class="proto">prototype</span>
+  <button id="prev" title="Previous variant (←)">‹</button>
+  <span class="label" id="variant-label">A — Explorer</span>
+  <button id="next" title="Next variant (→)">›</button>
+</div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   Sample snapshot data (subset of a real CodeAtlas graph)
+   ============================================================ */
+const DATA = {
+  nodes: [
+    { id: "repo::code-atlas", kind: "repository", name: "code-atlas", span: null, extractor: "scan", facets: {} },
+    { id: "project::CodeAtlas.Core", kind: "project", name: "CodeAtlas.Core", span: null, extractor: "scan", facets: {} },
+    { id: "project::CodeAtlas.Cli", kind: "project", name: "CodeAtlas.Cli", span: null, extractor: "scan", facets: {} },
+    { id: "project::CodeAtlas.Mcp", kind: "project", name: "CodeAtlas.Mcp", span: null, extractor: "scan", facets: {} },
+    { id: "project::CodeAtlas.Core.Tests", kind: "project", name: "CodeAtlas.Core.Tests", span: null, extractor: "scan", facets: { "core.test": "true" } },
+
+    { id: "file::src/CodeAtlas.Core/Graph.cs", kind: "file", name: "Graph.cs", span: { file: "src/CodeAtlas.Core/Graph.cs", line: 1 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "file::src/CodeAtlas.Core/Snapshot.cs", kind: "file", name: "Snapshot.cs", span: { file: "src/CodeAtlas.Core/Snapshot.cs", line: 1 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "file::src/CodeAtlas.Core/Query.cs", kind: "file", name: "Query.cs", span: { file: "src/CodeAtlas.Core/Query.cs", line: 1 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "file::src/CodeAtlas.Core/FlowQueries.cs", kind: "file", name: "FlowQueries.cs", span: { file: "src/CodeAtlas.Core/FlowQueries.cs", line: 1 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "file::src/CodeAtlas.Core/SchemaValidator.cs", kind: "file", name: "SchemaValidator.cs", span: { file: "src/CodeAtlas.Core/SchemaValidator.cs", line: 1 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "file::src/CodeAtlas.Cli/CliApp.cs", kind: "file", name: "CliApp.cs", span: { file: "src/CodeAtlas.Cli/CliApp.cs", line: 1 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "file::src/CodeAtlas.Mcp/McpQueryServer.cs", kind: "file", name: "McpQueryServer.cs", span: { file: "src/CodeAtlas.Mcp/McpQueryServer.cs", line: 1 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "file::tests/CodeAtlas.Core.Tests/GraphTests.cs", kind: "file", name: "GraphTests.cs", span: { file: "tests/CodeAtlas.Core.Tests/GraphTests.cs", line: 1 }, extractor: "csharp-roslyn", facets: { "core.test": "true" } },
+
+    { id: "ns::CodeAtlas.Core", kind: "namespace", name: "CodeAtlas.Core", span: null, extractor: "csharp-roslyn", facets: {} },
+
+    { id: "type::CodeAtlas.Core.Graph", kind: "type", name: "Graph", span: { file: "src/CodeAtlas.Core/Graph.cs", line: 12 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "type::CodeAtlas.Core.SnapshotReader", kind: "type", name: "SnapshotReader", span: { file: "src/CodeAtlas.Core/Snapshot.cs", line: 100 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "type::CodeAtlas.Core.InMemoryGraphQuery", kind: "type", name: "InMemoryGraphQuery", span: { file: "src/CodeAtlas.Core/Query.cs", line: 14 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "type::CodeAtlas.Core.FlowQueries", kind: "type", name: "FlowQueries", span: { file: "src/CodeAtlas.Core/FlowQueries.cs", line: 28 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "type::CodeAtlas.Core.SchemaValidator", kind: "type", name: "SchemaValidator", span: { file: "src/CodeAtlas.Core/SchemaValidator.cs", line: 9 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "type::CodeAtlas.Cli.CliApp", kind: "type", name: "CliApp", span: { file: "src/CodeAtlas.Cli/CliApp.cs", line: 22 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "type::CodeAtlas.Mcp.McpQueryServer", kind: "type", name: "McpQueryServer", span: { file: "src/CodeAtlas.Mcp/McpQueryServer.cs", line: 10 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "type::CodeAtlas.Core.Tests.GraphTests", kind: "type", name: "GraphTests", span: { file: "tests/CodeAtlas.Core.Tests/GraphTests.cs", line: 8 }, extractor: "csharp-roslyn", facets: { "core.test": "true" } },
+
+    { id: "callable::CodeAtlas.Core.GraphBuilder.Build()", kind: "callable", name: "GraphBuilder.Build()", span: { file: "src/CodeAtlas.Core/Graph.cs", line: 40 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "callable::CodeAtlas.Core.SchemaValidator.Validate(Graph)", kind: "callable", name: "SchemaValidator.Validate(Graph)", span: { file: "src/CodeAtlas.Core/SchemaValidator.cs", line: 20 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "callable::CodeAtlas.Core.SnapshotReader.Read(string)", kind: "callable", name: "SnapshotReader.Read(string)", span: { file: "src/CodeAtlas.Core/Snapshot.cs", line: 104 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "callable::CodeAtlas.Core.FlowQueries.TraceFlow(IGraphQuery, string)", kind: "callable", name: "FlowQueries.TraceFlow(IGraphQuery, string)", span: { file: "src/CodeAtlas.Core/FlowQueries.cs", line: 76 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "callable::CodeAtlas.Core.FlowQueries.FindPath(IGraphQuery, string, string)", kind: "callable", name: "FlowQueries.FindPath(IGraphQuery, string, string)", span: { file: "src/CodeAtlas.Core/FlowQueries.cs", line: 141 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "callable::CodeAtlas.Core.Tests.GraphTests.BuildKeepsFirstNode()", kind: "callable", name: "GraphTests.BuildKeepsFirstNode()", span: { file: "tests/CodeAtlas.Core.Tests/GraphTests.cs", line: 42 }, extractor: "csharp-roslyn", facets: { "core.test": "true" } },
+    { id: "callable::CodeAtlas.Cli.CliApp.Scan(string, string)", kind: "callable", name: "CliApp.Scan(string, string)", span: { file: "src/CodeAtlas.Cli/CliApp.cs", line: 229 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "callable::CodeAtlas.Cli.CliApp.Search(string)", kind: "callable", name: "CliApp.Search(string)", span: { file: "src/CodeAtlas.Cli/CliApp.cs", line: 346 }, extractor: "csharp-roslyn", facets: {} },
+    { id: "callable::CodeAtlas.Mcp.McpQueryServer.Handle(string)", kind: "callable", name: "McpQueryServer.Handle(string)", span: { file: "src/CodeAtlas.Mcp/McpQueryServer.cs", line: 30 }, extractor: "csharp-roslyn", facets: {} },
+
+    { id: "endpoint::GET /api/symbols", kind: "endpoint", name: "GET /api/symbols", span: { file: "src/CodeAtlas.Mcp/McpQueryServer.cs", line: 44 }, extractor: "csharp-roslyn", facets: { "http.method": "GET", "http.route": "/api/symbols" } },
+    { id: "callsite::web/app.js#12:5", kind: "callsite", name: "fetch('/api/symbols')", span: { file: "web/app.js", line: 12 }, extractor: "js-http-stub", facets: {} },
+
+    { id: "ext::System.Text.Json", kind: "external", name: "System.Text.Json", span: null, extractor: "csharp-roslyn", facets: {} },
+    { id: "ext::System.IO", kind: "external", name: "System.IO", span: null, extractor: "csharp-roslyn", facets: {} },
+    { id: "ext::Roslyn", kind: "external", name: "Microsoft.CodeAnalysis", span: null, extractor: "csharp-roslyn", facets: {} }
+  ],
+  edges: [
+    { from: "repo::code-atlas", to: "project::CodeAtlas.Core", kind: "contains", confidence: "exact", facets: {} },
+    { from: "repo::code-atlas", to: "project::CodeAtlas.Cli", kind: "contains", confidence: "exact", facets: {} },
+    { from: "repo::code-atlas", to: "project::CodeAtlas.Mcp", kind: "contains", confidence: "exact", facets: {} },
+    { from: "repo::code-atlas", to: "project::CodeAtlas.Core.Tests", kind: "contains", confidence: "exact", facets: {} },
+
+    { from: "project::CodeAtlas.Core", to: "file::src/CodeAtlas.Core/Graph.cs", kind: "contains", confidence: "exact", facets: {} },
+    { from: "project::CodeAtlas.Core", to: "file::src/CodeAtlas.Core/Snapshot.cs", kind: "contains", confidence: "exact", facets: {} },
+    { from: "project::CodeAtlas.Core", to: "file::src/CodeAtlas.Core/Query.cs", kind: "contains", confidence: "exact", facets: {} },
+    { from: "project::CodeAtlas.Core", to: "file::src/CodeAtlas.Core/FlowQueries.cs", kind: "contains", confidence: "exact", facets: {} },
+    { from: "project::CodeAtlas.Core", to: "file::src/CodeAtlas.Core/SchemaValidator.cs", kind: "contains", confidence: "exact", facets: {} },
+    { from: "project::CodeAtlas.Cli", to: "file::src/CodeAtlas.Cli/CliApp.cs", kind: "contains", confidence: "exact", facets: {} },
+    { from: "project::CodeAtlas.Mcp", to: "file::src/CodeAtlas.Mcp/McpQueryServer.cs", kind: "contains", confidence: "exact", facets: {} },
+    { from: "project::CodeAtlas.Core.Tests", to: "file::tests/CodeAtlas.Core.Tests/GraphTests.cs", kind: "contains", confidence: "exact", facets: {} },
+
+    { from: "file::src/CodeAtlas.Core/Graph.cs", to: "ns::CodeAtlas.Core", kind: "declares", confidence: "exact", facets: {} },
+    { from: "file::src/CodeAtlas.Core/Snapshot.cs", to: "ns::CodeAtlas.Core", kind: "declares", confidence: "exact", facets: {} },
+    { from: "file::src/CodeAtlas.Core/Query.cs", to: "ns::CodeAtlas.Core", kind: "declares", confidence: "exact", facets: {} },
+    { from: "file::src/CodeAtlas.Core/FlowQueries.cs", to: "ns::CodeAtlas.Core", kind: "declares", confidence: "exact", facets: {} },
+    { from: "file::src/CodeAtlas.Core/SchemaValidator.cs", to: "ns::CodeAtlas.Core", kind: "declares", confidence: "exact", facets: {} },
+    { from: "file::src/CodeAtlas.Cli/CliApp.cs", to: "type::CodeAtlas.Cli.CliApp", kind: "declares", confidence: "exact", facets: {} },
+    { from: "file::src/CodeAtlas.Mcp/McpQueryServer.cs", to: "type::CodeAtlas.Mcp.McpQueryServer", kind: "declares", confidence: "exact", facets: {} },
+    { from: "file::tests/CodeAtlas.Core.Tests/GraphTests.cs", to: "type::CodeAtlas.Core.Tests.GraphTests", kind: "declares", confidence: "exact", facets: {} },
+
+    { from: "ns::CodeAtlas.Core", to: "type::CodeAtlas.Core.Graph", kind: "declares", confidence: "exact", facets: {} },
+    { from: "ns::CodeAtlas.Core", to: "type::CodeAtlas.Core.SnapshotReader", kind: "declares", confidence: "exact", facets: {} },
+    { from: "ns::CodeAtlas.Core", to: "type::CodeAtlas.Core.InMemoryGraphQuery", kind: "declares", confidence: "exact", facets: {} },
+    { from: "ns::CodeAtlas.Core", to: "type::CodeAtlas.Core.FlowQueries", kind: "declares", confidence: "exact", facets: {} },
+    { from: "ns::CodeAtlas.Core", to: "type::CodeAtlas.Core.SchemaValidator", kind: "declares", confidence: "exact", facets: {} },
+
+    { from: "type::CodeAtlas.Core.Graph", to: "callable::CodeAtlas.Core.GraphBuilder.Build()", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Core.SchemaValidator", to: "callable::CodeAtlas.Core.SchemaValidator.Validate(Graph)", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Core.SnapshotReader", to: "callable::CodeAtlas.Core.SnapshotReader.Read(string)", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Core.FlowQueries", to: "callable::CodeAtlas.Core.FlowQueries.TraceFlow(IGraphQuery, string)", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Core.FlowQueries", to: "callable::CodeAtlas.Core.FlowQueries.FindPath(IGraphQuery, string, string)", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Cli.CliApp", to: "callable::CodeAtlas.Cli.CliApp.Scan(string, string)", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Cli.CliApp", to: "callable::CodeAtlas.Cli.CliApp.Search(string)", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Mcp.McpQueryServer", to: "callable::CodeAtlas.Mcp.McpQueryServer.Handle(string)", kind: "declares", confidence: "exact", facets: {} },
+    { from: "type::CodeAtlas.Core.Tests.GraphTests", to: "callable::CodeAtlas.Core.Tests.GraphTests.BuildKeepsFirstNode()", kind: "declares", confidence: "exact", facets: {} },
+
+    { from: "callable::CodeAtlas.Core.GraphBuilder.Build()", to: "callable::CodeAtlas.Core.SchemaValidator.Validate(Graph)", kind: "calls", confidence: "heuristic", facets: {} },
+    { from: "callable::CodeAtlas.Cli.CliApp.Scan(string, string)", to: "callable::CodeAtlas.Core.GraphBuilder.Build()", kind: "calls", confidence: "exact", facets: {} },
+    { from: "callable::CodeAtlas.Cli.CliApp.Scan(string, string)", to: "callable::CodeAtlas.Core.SnapshotReader.Read(string)", kind: "calls", confidence: "exact", facets: {} },
+    { from: "callable::CodeAtlas.Mcp.McpQueryServer.Handle(string)", to: "callable::CodeAtlas.Core.FlowQueries.TraceFlow(IGraphQuery, string)", kind: "calls", confidence: "exact", facets: {} },
+    { from: "callable::CodeAtlas.Mcp.McpQueryServer.Handle(string)", to: "callable::CodeAtlas.Core.FlowQueries.FindPath(IGraphQuery, string, string)", kind: "calls", confidence: "exact", facets: {} },
+    { from: "callable::CodeAtlas.Core.Tests.GraphTests.BuildKeepsFirstNode()", to: "callable::CodeAtlas.Core.GraphBuilder.Build()", kind: "calls", confidence: "exact", facets: {} },
+
+    { from: "callable::CodeAtlas.Core.GraphBuilder.Build()", to: "ext::System.Text.Json", kind: "references", confidence: "exact", facets: {} },
+    { from: "callable::CodeAtlas.Core.GraphBuilder.Build()", to: "ext::Roslyn", kind: "references", confidence: "heuristic", facets: {} },
+    { from: "callable::CodeAtlas.Core.SnapshotReader.Read(string)", to: "ext::System.IO", kind: "references", confidence: "exact", facets: {} },
+
+    { from: "callable::CodeAtlas.Mcp.McpQueryServer.Handle(string)", to: "endpoint::GET /api/symbols", kind: "exposes", confidence: "exact", facets: {} },
+    { from: "callsite::web/app.js#12:5", to: "endpoint::GET /api/symbols", kind: "consumes", confidence: "exact", facets: {} },
+    { from: "callsite::web/app.js#12:5", to: "ext::System.Text.Json", kind: "references", confidence: "unresolved", facets: {} }
+  ],
+  diagnostics: [
+    { code: "cobol.copy-missing", message: "COPY member DFHAID not found", span: { file: "fixtures/cobol-ibm/CBACT01C.cbl", line: 120 }, extractor: "cobol" },
+    { code: "frontend.tsconfig-invalid", message: "tsconfig references a missing file", span: { file: "web/tsconfig.json", line: 8 }, extractor: "frontend-ts" }
+  ]
+};
+
+/* ============================================================
+   Shared helpers
+   ============================================================ */
+const KIND_COLOR = {
+  repository: "#f2cc60", project: "#7ee787", file: "#79c0ff", namespace: "#d2a8ff",
+  type: "#ffa657", callable: "#56d364", field: "#a5d6ff", property: "#a5d6ff",
+  external: "#8b949e", endpoint: "#ff7b72", callsite: "#f0883e"
+};
+const EDGE_COLOR = {
+  contains: "#484f58", declares: "#6e7681", calls: "#56d364", references: "#79c0ff",
+  depends_on: "#d2a8ff", exposes: "#ff7b72", consumes: "#ffa657",
+  inherits: "#ffa657", implements: "#d2a8ff", code_behind: "#8b949e", handles_event: "#f0883e"
+};
+const KIND_ORDER = ["repository", "project", "file", "namespace", "type", "endpoint", "callable", "field", "property", "callsite", "external"];
+const FLOW_KINDS = ["contains", "calls", "references", "depends_on", "consumes"];
+
+const byId = new Map(DATA.nodes.map(n => [n.id, n]));
+const outE = new Map(), inE = new Map();
+for (const n of DATA.nodes) { outE.set(n.id, []); inE.set(n.id, []); }
+for (const e of DATA.edges) { (outE.get(e.from) || []).push(e); (inE.get(e.to) || []).push(e); }
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const kindColor = k => KIND_COLOR[k] || "#8b949e";
+const edgeColor = e => EDGE_COLOR[e.kind] || "#6e7681";
+const rank = k => { const i = KIND_ORDER.indexOf(k); return i < 0 ? 6 : i; };
+const short = (s, n = 26) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+const spanText = n => n.span ? `${n.span.file}:${n.span.line}` : "no span";
+
+function facetChips(n) {
+  const entries = Object.entries(n.facets || {});
+  if (!entries.length) return `<div class="muted" style="font-size:11px">no facets</div>`;
+  return entries.map(([k, v]) => `<div class="facet"><span class="k">${esc(k)}</span><span>=</span><span>${esc(v)}</span></div>`).join("");
+}
+
+/* ---------- shared zoom / pan for an SVG viewport ---------- */
+const ZOOM_MIN = 0.2, ZOOM_MAX = 8;
+
+function attachZoom(svg, state, label) {
+  const g = svg.querySelector("[data-viewport]");
+  if (!g) return null;
+  const clamp = k => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, k));
+  const apply = () => {
+    g.setAttribute("transform", `translate(${state.x} ${state.y}) scale(${state.k})`);
+    if (label) label.textContent = Math.round(state.k * 100) + "%";
+  };
+  apply();
+
+  const toUser = (cx, cy) => {
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    const p = new DOMPoint(cx, cy).matrixTransform(ctm.inverse());
+    return { x: p.x, y: p.y };
+  };
+  const zoomAt = (p, factor) => {
+    const k = clamp(state.k * factor);
+    const f = k / state.k;
+    state.x = p.x - (p.x - state.x) * f;
+    state.y = p.y - (p.y - state.y) * f;
+    state.k = k;
+    apply();
+  };
+  const zoomCenter = factor => {
+    const r = svg.getBoundingClientRect();
+    zoomAt(toUser(r.left + r.width / 2, r.top + r.height / 2), factor);
+  };
+
+  svg.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    zoomAt(toUser(ev.clientX, ev.clientY), Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)));
+  }, { passive: false });
+  svg.addEventListener("dblclick", ev => {
+    if (ev.target.closest("[data-step]")) return; // flow nodes handle their own double-click
+    zoomAt(toUser(ev.clientX, ev.clientY), 1.6);
+  });
+
+  let drag = null;
+  svg.addEventListener("pointerdown", ev => {
+    if (ev.button !== 0) return;
+    drag = { id: ev.pointerId, start: toUser(ev.clientX, ev.clientY), x0: state.x, y0: state.y, sx: ev.clientX, sy: ev.clientY, moved: false };
+    try { svg.setPointerCapture(ev.pointerId); } catch { /* synthetic events have no active pointer */ }
+    svg.classList.add("dragging");
+  });
+  svg.addEventListener("pointermove", ev => {
+    if (!drag || drag.id !== ev.pointerId) return;
+    if (!drag.moved && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) > 3) drag.moved = true;
+    if (!drag.moved) return;
+    const p = toUser(ev.clientX, ev.clientY);
+    state.x = drag.x0 + (p.x - drag.start.x);
+    state.y = drag.y0 + (p.y - drag.start.y);
+    apply();
+  });
+  const endDrag = ev => {
+    if (!drag || drag.id !== ev.pointerId) return;
+    const moved = drag.moved;
+    drag = null;
+    svg.classList.remove("dragging");
+    if (moved) svg.addEventListener("click", e => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+  };
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+
+  return { zoomCenter, reset() { state.x = 0; state.y = 0; state.k = 1; apply(); } };
+}
+
+function mountZoom(container, svg, state) {
+  if (!container || !svg) return;
+  const bar = document.createElement("div");
+  bar.className = "zoom-ui";
+  bar.innerHTML = `<button data-z="out" title="Zoom out">−</button><span class="pct">100%</span><button data-z="in" title="Zoom in">+</button><button data-z="fit" title="Reset view">⤢</button>`;
+  container.appendChild(bar);
+  const api = attachZoom(svg, state, bar.querySelector(".pct"));
+  if (!api) { bar.remove(); return; }
+  bar.querySelector('[data-z="in"]').addEventListener("click", () => api.zoomCenter(1.25));
+  bar.querySelector('[data-z="out"]').addEventListener("click", () => api.zoomCenter(0.8));
+  bar.querySelector('[data-z="fit"]').addEventListener("click", () => api.reset());
+}
+
+/* ============================================================
+   Variant A — Explorer: rail + layered graph + details
+   ============================================================ */
+const A = { selected: "type::CodeAtlas.Core.Graph", search: "", hidden: new Set(), view: { x: 0, y: 0, k: 1 } };
+
+function layoutLayered(nodes) {
+  const cols = new Map();
+  for (const n of nodes) {
+    const r = rank(n.kind);
+    if (!cols.has(r)) cols.set(r, []);
+    cols.get(r).push(n);
+  }
+  const pos = new Map();
+  let maxRows = 0;
+  for (const [r, list] of [...cols.entries()].sort((a, b) => a[0] - b[0])) {
+    list.sort((a, b) => a.id.localeCompare(b.id));
+    maxRows = Math.max(maxRows, list.length);
+    list.forEach((n, i) => pos.set(n.id, { x: 60 + r * 225, y: 50 + i * 52 }));
+  }
+  return { pos, width: 60 + (Math.max(...cols.keys(), 0) + 1) * 225 + 200, height: 60 + maxRows * 52 };
+}
+
+function nodeBox(n, p) {
+  const w = Math.max(120, Math.min(205, n.name.length * 7.1 + 32));
+  return { ...p, w, h: 28 };
+}
+
+function renderA() {
+  const shownKinds = new Set(KIND_ORDER.filter(k => !A.hidden.has(k)));
+  const nodes = DATA.nodes.filter(n => shownKinds.has(n.kind));
+  const ids = new Set(nodes.map(n => n.id));
+  const edges = DATA.edges.filter(e => ids.has(e.from) && ids.has(e.to));
+  const { pos, width, height } = layoutLayered(nodes);
+  const boxes = new Map(nodes.map(n => [n.id, nodeBox(n, pos.get(n.id))]));
+  const q = A.search.trim().toLowerCase();
+  const matches = new Set(q ? nodes.filter(n => n.name.toLowerCase().includes(q) || n.id.toLowerCase().includes(q)).map(n => n.id) : []);
+  const sel = byId.get(A.selected);
+
+  let svg = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMinYMin meet">
+    <defs><marker id="arrowA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6e7681"/></marker></defs><g data-viewport>`;
+
+  for (const e of edges) {
+    const a = boxes.get(e.from), b = boxes.get(e.to);
+    if (!a || !b) continue;
+    const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2;
+    const d = x2 > x1 + 20
+      ? `M ${x1} ${y1} C ${x1 + 50} ${y1}, ${x2 - 50} ${y2}, ${x2} ${y2}`
+      : `M ${x1} ${y1} C ${x1 + 70} ${y1}, ${x1 + 70} ${y2 + 30}, ${x2} ${y2}`;
+    const dim = q && !(matches.has(e.from) || matches.has(e.to)) ? " dim" : "";
+    svg += `<path class="edge${dim}" d="${d}" fill="none" stroke="${edgeColor(e)}" stroke-width="${e.kind === "calls" ? 1.6 : 1.1}" stroke-dasharray="${e.confidence === "heuristic" ? "5 4" : e.confidence === "unresolved" ? "2 4" : ""}" marker-end="url(#arrowA)" opacity=".75"/>`;
+  }
+
+  for (const n of nodes) {
+    const b = boxes.get(n.id);
+    const dim = q && !matches.has(n.id) ? " dim" : "";
+    const match = matches.has(n.id) ? " match" : "";
+    const isSel = n.id === A.selected;
+    svg += `<g class="node${dim}${match}" data-node="${esc(n.id)}" style="cursor:pointer">
+      <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="6" fill="#161b22" stroke="${isSel ? "#fff" : kindColor(n.kind)}" stroke-width="${isSel ? 2 : 1.2}"/>
+      <circle cx="${b.x + 11}" cy="${b.y + b.h / 2}" r="3.5" fill="${kindColor(n.kind)}"/>
+      <text x="${b.x + 21}" y="${b.y + b.h / 2 + 4}" fill="#e6edf3" font-size="11.5" font-family="var(--mono)">${esc(short(n.name))}</text>
+    </g>`;
+  }
+  svg += `</g></svg>`;
+
+  const counts = {};
+  for (const n of DATA.nodes) counts[n.kind] = (counts[n.kind] || 0) + 1;
+  const filters = KIND_ORDER.map(k => `<label class="filter-row">
+      <input type="checkbox" data-kind="${k}" ${A.hidden.has(k) ? "" : "checked"}/>
+      <span class="dot" style="background:${kindColor(k)}"></span>
+      <span>${k}</span><span class="count">${counts[k] || 0}</span>
+    </label>`).join("");
+
+  const out = sel ? outE.get(sel.id) : [], inc = sel ? inE.get(sel.id) : [];
+  const edgeList = (list, dir) => list.map(e => {
+    const other = dir === "out" ? e.to : e.from;
+    const o = byId.get(other);
+    return `<div class="edge-row" data-target="${esc(other)}">
+      <span class="arrow">${dir === "out" ? "→" : "←"}</span>
+      <span style="color:${edgeColor(e)}">${e.kind}</span>
+      <span class="target">${esc(o ? o.name : other)}</span>
+    </div>`;
+  }).join("") || `<div class="muted" style="font-size:11px">none</div>`;
+
+  document.getElementById("app").innerHTML = `
+    <div class="topbar">
+      <div class="brand">Code<span>Atlas</span></div>
+      <span class="badge">snapshot 42b851b7…ec59</span>
+      <span class="badge">${DATA.nodes.length} nodes · ${DATA.edges.length} edges</span>
+      <div class="view-switch">
+        <button data-view="C">Flow</button>
+        <button data-view="A" class="active">Explorer</button>
+      </div>
+      <input id="a-search" placeholder="Search nodes…" value="${esc(A.search)}" style="margin-left:auto;width:240px"/>
+    </div>
+    <div class="a-grid">
+      <aside class="a-rail">
+        <div class="section-title">Node kinds</div>
+        ${filters}
+      </aside>
+      <main class="a-canvas">${svg}</main>
+      <aside class="a-details">
+        ${sel ? `
+          <div class="kind"><span class="dot" style="background:${kindColor(sel.kind)}"></span><span class="pill">${sel.kind}</span></div>
+          <h2 class="detail-name">${esc(sel.name)}</h2>
+          <div class="detail-id">${esc(sel.id)}</div>
+          <div class="span-line">${esc(spanText(sel))}</div>
+          <div class="section-title">Facets</div>
+          ${facetChips(sel)}
+          <div class="section-title">Outgoing · ${out.length}</div>
+          ${edgeList(out, "out")}
+          <div class="section-title">Incoming · ${inc.length}</div>
+          ${edgeList(inc, "in")}
+        ` : `<div class="muted">Select a node.</div>`}
+      </aside>
+    </div>`;
+
+  const app = document.getElementById("app");
+  const search = app.querySelector("#a-search");
+  search.addEventListener("input", ev => {
+    A.search = ev.target.value;
+    const caret = ev.target.selectionStart;
+    renderA();
+    const next = document.querySelector("#a-search");
+    next?.focus();
+    next?.setSelectionRange(caret, caret);
+  });
+  app.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setVariant(b.dataset.view)));
+  app.querySelectorAll(".filter-row input").forEach(cb => cb.addEventListener("change", () => {
+    const k = cb.dataset.kind;
+    if (cb.checked) A.hidden.delete(k); else A.hidden.add(k);
+    renderA();
+  }));
+  app.querySelector(".a-canvas svg").addEventListener("click", ev => {
+    const g = ev.target.closest("[data-node]");
+    if (g) { A.selected = g.dataset.node; renderA(); }
+  });
+  app.querySelectorAll(".edge-row").forEach(row => row.addEventListener("click", () => { A.selected = row.dataset.target; renderA(); }));
+  mountZoom(app.querySelector(".a-canvas"), app.querySelector(".a-canvas svg"), A.view);
+}
+
+/* ============================================================
+   Variant B — Focus: radial ego view + drawer
+   ============================================================ */
+const B = { focus: "type::CodeAtlas.Core.Graph", history: [], drawer: true, search: "", view: { x: 0, y: 0, k: 1 } };
+
+function neighborhood(id, hop) {
+  const seen = new Set([id]);
+  let frontier = [id];
+  const levels = [];
+  for (let h = 0; h < hop; h++) {
+    const next = [];
+    for (const f of frontier) {
+      for (const e of [...(outE.get(f) || []), ...(inE.get(f) || [])]) {
+        const o = e.from === f ? e.to : e.from;
+        if (!seen.has(o) && byId.has(o)) { seen.add(o); next.push(o); }
+      }
+    }
+    levels.push(next);
+    frontier = next;
+  }
+  return levels;
+}
+
+function renderB() {
+  const focus = byId.get(B.focus) || DATA.nodes[0];
+  const levels = neighborhood(focus.id, 2);
+  const W = 1000, H = 680, cx = W / 2, cy = H / 2 + 10;
+  const pos = new Map([[focus.id, { x: cx, y: cy, r: 26, hop: 0 }]]);
+  levels.forEach((ids, hi) => {
+    const radius = 175 + hi * 150;
+    ids.forEach((id, i) => {
+      const a = (i / Math.max(1, ids.length)) * Math.PI * 2 - Math.PI / 2 + (hi * 0.4);
+      pos.set(id, { x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius, r: hi === 0 ? 22 : 15, hop: hi + 1 });
+    });
+  });
+  const ids = new Set(pos.keys());
+  const edges = DATA.edges.filter(e => ids.has(e.from) && ids.has(e.to));
+  const q = B.search.trim().toLowerCase();
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"><g data-viewport>`;
+  for (const e of edges) {
+    const a = pos.get(e.from), b = pos.get(e.to);
+    const dim = q && !(byId.get(e.from).name.toLowerCase().includes(q) || byId.get(e.to).name.toLowerCase().includes(q)) ? " dim" : "";
+    svg += `<line class="edge${dim}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${edgeColor(e)}" stroke-width="${e.kind === "calls" ? 1.8 : 1.1}" stroke-dasharray="${e.confidence === "heuristic" ? "5 4" : e.confidence === "unresolved" ? "2 4" : ""}" opacity=".6"/>`;
+  }
+  for (const [id, p] of pos) {
+    const n = byId.get(id);
+    const dim = q && !n.name.toLowerCase().includes(q) ? " dim" : "";
+    svg += `<g class="b-node${dim}" data-node="${esc(id)}" style="cursor:pointer">
+      <circle cx="${p.x}" cy="${p.y}" r="${p.r}" fill="#161b22" stroke="${kindColor(n.kind)}" stroke-width="${p.hop === 0 ? 3 : 1.6}"/>
+      <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#e6edf3" font-size="${p.hop === 0 ? 13 : 10.5}" font-family="var(--mono)">${esc(short(n.name, p.hop === 0 ? 18 : 12))}</text>
+      <text x="${p.x}" y="${p.y + p.r + 13}" text-anchor="middle" fill="#8b949e" font-size="9" font-family="var(--mono)">${n.kind}</text>
+    </g>`;
+  }
+  svg += `</g></svg>`;
+
+  const out = outE.get(focus.id) || [], inc = inE.get(focus.id) || [];
+  const rows = (list, dir) => list.map(e => {
+    const other = dir === "out" ? e.to : e.from, o = byId.get(other);
+    return `<div class="edge-row" data-target="${esc(other)}"><span class="arrow">${dir === "out" ? "→" : "←"}</span><span style="color:${edgeColor(e)}">${e.kind}</span><span class="target">${esc(o ? o.name : other)}</span></div>`;
+  }).join("") || `<div class="muted" style="font-size:11px">none</div>`;
+
+  document.getElementById("app").innerHTML = `
+    <div class="topbar"><div class="brand">Code<span>Atlas</span></div><span class="badge">focus mode</span><span class="badge">2 hops · ${pos.size} nodes</span></div>
+    <div class="b-wrap">
+      <div class="b-crumb">${B.history.length ? `<button id="b-back" class="mono" style="color:var(--accent)">← back</button><span>/</span>` : ""}<b>${esc(focus.name)}</b><span>· ${focus.kind}</span></div>
+      <div class="b-command">
+        <input id="b-search" placeholder="Jump to a node…" value="${esc(B.search)}"/>
+        <span class="muted mono" style="font-size:11px">Enter</span>
+      </div>
+      <div class="b-canvas">${svg}</div>
+      <div class="b-hint">Click a node to re-centre · click an edge target in the drawer to follow</div>
+      <aside class="b-drawer ${B.drawer ? "open" : ""}">
+        <button class="b-close" id="b-close">×</button>
+        <div class="kind"><span class="dot" style="background:${kindColor(focus.kind)}"></span><span class="pill">${focus.kind}</span></div>
+        <h2 class="detail-name">${esc(focus.name)}</h2>
+        <div class="detail-id">${esc(focus.id)}</div>
+        <div class="span-line">${esc(spanText(focus))}</div>
+        <div class="section-title">Facets</div>${facetChips(focus)}
+        <div class="section-title">Outgoing · ${out.length}</div>${rows(out, "out")}
+        <div class="section-title">Incoming · ${inc.length}</div>${rows(inc, "in")}
+      </aside>
+    </div>`;
+
+  const app = document.getElementById("app");
+  app.querySelectorAll("[data-node]").forEach(g => g.addEventListener("click", () => {
+    if (g.dataset.node === B.focus) return;
+    B.history.push(B.focus); B.focus = g.dataset.node; B.drawer = true; renderB();
+  }));
+  app.querySelectorAll(".edge-row").forEach(r => r.addEventListener("click", () => {
+    B.history.push(B.focus); B.focus = r.dataset.target; B.drawer = true; renderB();
+  }));
+  app.querySelector("#b-close")?.addEventListener("click", () => { B.drawer = false; renderB(); });
+  app.querySelector("#b-back")?.addEventListener("click", () => { B.focus = B.history.pop() || B.focus; renderB(); });
+  const search = app.querySelector("#b-search");
+  search.addEventListener("input", ev => {
+    B.search = ev.target.value;
+    const caret = ev.target.selectionStart;
+    renderB();
+    const next = document.querySelector("#b-search");
+    next?.focus();
+    next?.setSelectionRange(caret, caret);
+  });
+  search.addEventListener("keydown", ev => {
+    if (ev.key !== "Enter") return;
+    const q = B.search.trim().toLowerCase();
+    const hit = DATA.nodes.find(n => n.name.toLowerCase().includes(q) || n.id.toLowerCase().includes(q));
+    if (hit) { B.history.push(B.focus); B.focus = hit.id; B.drawer = true; renderB(); }
+  });
+  mountZoom(app.querySelector(".b-canvas"), app.querySelector(".b-canvas svg"), B.view);
+}
+
+/* ============================================================
+   Variant C — Flow: entry points + trace + path
+   ============================================================ */
+function entryPoints() {
+  const eps = [];
+  for (const n of DATA.nodes) {
+    if (n.kind === "endpoint") { eps.push(n); continue; }
+    const outFlow = (outE.get(n.id) || []).some(e => FLOW_KINDS.includes(e.kind));
+    const inFlow = (inE.get(n.id) || []).some(e => FLOW_KINDS.includes(e.kind) || e.kind === "exposes");
+    if (outFlow && !inFlow && n.kind !== "repository" && n.kind !== "project" && n.kind !== "file" && n.kind !== "namespace") eps.push(n);
+  }
+  return eps.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function trace(seed, maxDepth = 6, maxSteps = 60) {
+  const steps = [{ id: seed, depth: 0, via: null, parent: null, reversed: false }];
+  const visited = new Set([seed]);
+  let frontier = [seed];
+  for (let depth = 1; depth <= maxDepth && frontier.length; depth++) {
+    const layer = [];
+    for (const f of frontier.slice().sort()) {
+      const node = byId.get(f);
+      const cands = [];
+      if (node && node.kind === "endpoint") for (const e of (inE.get(f) || []).filter(e => e.kind === "exposes")) cands.push({ next: e.from, edge: e, reversed: true });
+      for (const k of FLOW_KINDS) for (const e of (outE.get(f) || []).filter(e => e.kind === k)) cands.push({ next: e.to, edge: e, reversed: false });
+      for (const c of cands) {
+        if (visited.has(c.next) || !byId.has(c.next)) continue;
+        if (steps.length - 1 >= maxSteps) return steps;
+        visited.add(c.next);
+        steps.push({ id: c.next, depth, via: c.edge, parent: f, reversed: c.reversed });
+        layer.push(c.next);
+      }
+    }
+    frontier = layer;
+  }
+  return steps;
+}
+
+const C = { seed: "endpoint::GET /api/symbols", selected: null, history: [], view: { x: 0, y: 0, k: 1 } };
+let flowClickTimer = null, lastStepClick = { id: null, time: 0 };
+
+function setSeed(id) {
+  if (!byId.has(id) || id === C.seed) return;
+  C.history.push(C.seed);
+  if (C.history.length > 20) C.history.shift();
+  C.seed = id;
+  C.selected = null;
+  renderC();
+}
+function backSeed() {
+  const prev = C.history.pop();
+  if (prev) { C.seed = prev; C.selected = null; renderC(); }
+}
+
+function renderC() {
+  const eps = entryPoints();
+  const seedNode = byId.get(C.seed);
+  const epList = eps.some(n => n.id === C.seed) || !seedNode ? eps : [seedNode, ...eps];
+  const steps = trace(C.seed);
+  const sel = C.selected || C.seed;
+
+  // layered by depth
+  const cols = new Map();
+  for (const s of steps) { if (!cols.has(s.depth)) cols.set(s.depth, []); cols.get(s.depth).push(s.id); }
+  const pos = new Map();
+  let maxRows = 1;
+  for (const [d, list] of cols) { maxRows = Math.max(maxRows, list.length); list.forEach((id, i) => pos.set(id, { x: 60 + d * 215, y: 50 + i * 58 })); }
+  const width = 60 + (Math.max(...cols.keys()) + 1) * 215 + 240;
+  const height = 60 + maxRows * 58;
+
+  let svg = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMinYMin meet">
+    <defs><marker id="arrowC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6e7681"/></marker></defs><g data-viewport>`;
+  for (const s of steps) {
+    if (!s.via) continue;
+    const from = s.reversed ? s.id : s.parent;
+    const to = s.reversed ? s.parent : s.id;
+    const a = pos.get(from), b = pos.get(to);
+    if (!a || !b) continue;
+    const x1 = a.x + 90, y1 = a.y + 14, x2 = b.x, y2 = b.y + 14;
+    const d = x2 > x1 + 10 ? `M ${x1} ${y1} C ${x1 + 45} ${y1}, ${x2 - 45} ${y2}, ${x2} ${y2}` : `M ${x1} ${y1} C ${x1 + 60} ${y1}, ${x1 + 60} ${y2 + 24}, ${x2} ${y2}`;
+    svg += `<path d="${d}" fill="none" stroke="${edgeColor(s.via)}" stroke-width="1.2" stroke-dasharray="${s.via.confidence === "heuristic" ? "5 4" : ""}" marker-end="url(#arrowC)" opacity=".6"/>`;
+  }
+  for (const s of steps) {
+    const n = byId.get(s.id), p = pos.get(s.id);
+    if (!n || !p) continue;
+    const active = s.id === sel;
+    const w = Math.max(120, Math.min(200, n.name.length * 7.1 + 32));
+    svg += `<g data-step="${esc(s.id)}" style="cursor:pointer">
+      <rect x="${p.x}" y="${p.y}" width="${w}" height="28" rx="6" fill="${active ? "#1f6feb33" : "#161b22"}" stroke="${active ? "#fff" : kindColor(n.kind)}" stroke-width="${active ? 2.4 : 1.2}"/>
+      <circle cx="${p.x + 11}" cy="${p.y + 14}" r="3.5" fill="${kindColor(n.kind)}"/>
+      <text x="${p.x + 21}" y="${p.y + 18}" fill="#e6edf3" font-size="11" font-family="var(--mono)">${esc(short(n.name, 24))}</text>
+    </g>`;
+  }
+  svg += `</g></svg>`;
+
+  const epHtml = epList.map(n => `<button class="ep-btn ${n.id === C.seed ? "active" : ""}" data-ep="${esc(n.id)}">
+    <span class="ep-kind">${n.kind}${eps.some(e => e.id === n.id) ? "" : " · current"}</span> ${esc(n.name)}</button>`).join("");
+  const stepHtml = steps.map(s => {
+    const n = byId.get(s.id);
+    return `<div class="step ${s.id === sel ? "active" : ""}" data-step="${esc(s.id)}">
+      <span class="depth">${s.depth}</span>
+      <span class="dot" style="background:${kindColor(n.kind)}"></span>
+      <span>${esc(n.name)}</span>
+      ${s.via ? `<span class="via">via ${s.via.kind}${s.reversed ? " (reverse)" : ""}</span>` : `<span class="via">seed</span>`}
+    </div>`;
+  }).join("");
+  const unresolved = DATA.edges.filter(e => e.confidence === "unresolved");
+
+  document.getElementById("app").innerHTML = `
+    <div class="topbar">
+      <div class="brand">Code<span>Atlas</span></div>
+      <span class="badge">flow view</span>
+      <span class="badge">${steps.length} steps · depth ${Math.max(...steps.map(s => s.depth))}</span>
+      <div class="view-switch">
+        <button data-view="C" class="active">Flow</button>
+        <button data-view="A">Explorer</button>
+      </div>
+    </div>
+    <div class="c-grid">
+      <aside class="c-rail">
+        ${C.history.length ? `<button class="ep-btn" id="c-back"><span class="ep-kind">← back</span> ${esc(short(byId.get(C.history[C.history.length - 1])?.name || "", 22))}</button>` : ""}
+        <div class="section-title">Entry points</div>${epHtml}
+        <div class="section-title">Selected node</div>
+        ${seedNode ? `
+          <div class="kind"><span class="dot" style="background:${kindColor(sel && byId.get(sel) ? byId.get(sel).kind : seedNode.kind)}"></span><span class="pill">${(sel && byId.get(sel) ? byId.get(sel) : seedNode).kind}</span></div>
+          <div class="detail-name" style="font-size:13px">${esc((sel && byId.get(sel) ? byId.get(sel) : seedNode).name)}</div>
+          <div class="detail-id">${esc((sel && byId.get(sel) ? byId.get(sel) : seedNode).id)}</div>
+          <div class="span-line">${esc(spanText(sel && byId.get(sel) ? byId.get(sel) : seedNode))}</div>
+          ${facetChips(sel && byId.get(sel) ? byId.get(sel) : seedNode)}
+          <div class="muted" style="font-size:10px;margin-top:6px">double-click a node to make it the seed</div>
+        ` : `<div class="muted" style="font-size:11px">no node selected</div>`}
+        <div class="section-title">Trace stats</div>
+        <div class="stat"><span>visited</span><b>${steps.length}</b></div>
+        <div class="stat"><span>unresolved edges</span><b>${unresolved.length}</b></div>
+        <div class="section-title">Unresolved</div>
+        ${unresolved.map(e => `<div class="diag">${e.kind}: ${esc(byId.get(e.from)?.name || e.from)} → ${esc(byId.get(e.to)?.name || e.to)}</div>`).join("") || `<div class="muted" style="font-size:11px">none</div>`}
+        <div class="section-title">Diagnostics</div>
+        ${DATA.diagnostics.map(d => `<div class="diag"><b>${esc(d.code)}</b><br/>${esc(d.message)}<br/><span class="muted">${esc(d.span ? d.span.file + ":" + d.span.line : "")}</span></div>`).join("")}
+      </aside>
+      <div class="c-main">
+        <div class="c-canvas">${svg}</div>
+        <div class="c-steps">
+          <div class="section-title" style="margin-top:0">Trace from seed</div>
+          ${stepHtml}
+        </div>
+      </div>
+    </div>`;
+
+  const app = document.getElementById("app");
+  app.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setVariant(b.dataset.view)));
+  app.querySelector("#c-back")?.addEventListener("click", backSeed);
+  app.querySelectorAll("[data-ep]").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.ep === C.seed) { C.selected = null; renderC(); } else setSeed(b.dataset.ep);
+  }));
+  app.querySelectorAll(".c-steps [data-step]").forEach(el => el.addEventListener("click", () => { C.selected = el.dataset.step; renderC(); }));
+  // Graph nodes: a single click selects the step, a second click on the same node drills in.
+  app.querySelectorAll(".c-canvas [data-step]").forEach(el => el.addEventListener("click", () => {
+    const id = el.dataset.step, now = Date.now();
+    if (lastStepClick.id === id && now - lastStepClick.time < 400) {
+      clearTimeout(flowClickTimer);
+      lastStepClick = { id: null, time: 0 };
+      setSeed(id);
+      return;
+    }
+    lastStepClick = { id, time: now };
+    clearTimeout(flowClickTimer);
+    flowClickTimer = setTimeout(() => { C.selected = id; renderC(); }, 220);
+  }));
+  mountZoom(app.querySelector(".c-canvas"), app.querySelector(".c-canvas svg"), C.view);
+}
+
+/* ============================================================
+   Variant switcher
+   ============================================================ */
+const VARIANTS = [
+  { key: "A", name: "Explorer", render: renderA },
+  { key: "B", name: "Focus", render: renderB },
+  { key: "C", name: "Flow", render: renderC }
+];
+let current = (new URLSearchParams(location.search).get("variant") || "C").toUpperCase();
+if (!VARIANTS.some(v => v.key === current)) current = "C";
+
+function render() {
+  const v = VARIANTS.find(x => x.key === current);
+  document.getElementById("variant-label").textContent = `${v.key} — ${v.name}`;
+  v.render();
+}
+/* Switching keeps the context: the node you were looking at stays selected. */
+function setVariant(key) {
+  if (key === current) return;
+  if (key === "A" && current === "C") A.selected = C.selected || C.seed;
+  if (key === "C" && current === "A") { C.seed = A.selected; C.selected = null; }
+  current = key;
+  history.replaceState(null, "", "?variant=" + current);
+  render();
+}
+function go(delta) {
+  const i = VARIANTS.findIndex(v => v.key === current);
+  setVariant(VARIANTS[(i + delta + VARIANTS.length) % VARIANTS.length].key);
+}
+document.getElementById("prev").addEventListener("click", () => go(-1));
+document.getElementById("next").addEventListener("click", () => go(1));
+document.addEventListener("keydown", ev => {
+  if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
+  if (ev.key === "ArrowLeft") go(-1);
+  if (ev.key === "ArrowRight") go(1);
+});
+render();
+</script>
+</body>
+</html>

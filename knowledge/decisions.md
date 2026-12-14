@@ -241,6 +241,15 @@ Why: `list_entry_points` returned 0 for a real WebForms application (53 pages, 2
 - Anchor change, recorded: `fixtures/csharp-mixed` moves `42b851b7...ec59` -> `ee814d277fe61a1116a16592478f4c2ba0faadd625cacbba941996c676479cef` because its WebForms page gains an endpoint and exposing edges. `web-js` is unchanged. The new value was computed for runtime 10.0.8 from a scan on 10.0.15 by replacing the runtime version in the hashed text. The method reproduces the unchanged `web-js` anchor exactly. Confirm it on a 10.0.8 machine.
 - Not covered: `.ashx`, `.asmx` and `.svc` files; handlers that Web.config maps to a URL; page methods marked `[WebMethod]`; the `Global.asax` start-up methods; classes that implement an handler interface only through a base class that does not bind and is not named in their own base list.
 - Fix found with this data: a `base.M()` call was dispatched to every override of `M`, so each page's `base.OnLoad()` gave a Heuristic edge to the `OnLoad` of every other page. A `base.` call now has one Exact edge to the base method and no dispatch edges (`CSharpAnalyzer.IsBaseCall`). On the real repository this removes 2,396 false edges (27,184 -> 24,788). Fixture anchors are unchanged.
+## Snapshot dashboard (built 2026-12-14)
+
+Status: done on 2026-12-14. Owner instruction that day: "like the prototype is right now you can build it". Level L1. Evidence: Dashboard 9 tests and Cli 224 tests pass; the real `fixtures/csharp-mixed` snapshot `ee814d27…9cef` renders in headless Chrome (Flow: 1 entry point, 5 steps; Explorer: 76 nodes; search caret at the end; zoom 157%).
+- Owner choice (user): the Flow prototype is the product design, with the Explorer kept as a switchable second view.
+- Taken by the factory (reversible):
+  - Shape: `codeatlas graph <snapshot> --out <file.html>` writes one self-contained HTML file, no server. Reason: works offline, is easy to share, and fits the CLI and MCP product. A live server stays a later option.
+  - Page: Flow is the default; Explorer is one click away and the selected node carries in both directions. Both views zoom (wheel, pinch, buttons, double-click on the canvas) and pan by drag.
+  - Data: the payload is JSON in a `script type="application/json"` element, written with the default encoder, so repo text cannot close the element. Entry points are computed by `FlowQueries.EntryPoints` in C# and embedded; JavaScript does not copy that rule. The Focus prototype variant was not built.
+  - Tests: `CodeAtlas.Dashboard.Tests` (payload shape, facet order, lowercase confidence, escaping, determinism, empty graph, entry points) and `GraphCommandTests` in `CodeAtlas.Cli.Tests`.
 
 ## Deferred (nits and recall)
 

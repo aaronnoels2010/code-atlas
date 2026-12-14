@@ -5,6 +5,7 @@ What this repo is: CodeAtlas, a .NET 10 tool that maps a code base across langua
 | Module | Owns | Entry point | Page |
 | --- | --- | --- | --- |
 | CodeAtlas.Core | graph model, snapshot, validation | `src/CodeAtlas.Core/Analysis.cs:28` | `workspace.md` |
+| CodeAtlas.Dashboard | self-contained snapshot dashboard page | `src/CodeAtlas.Dashboard/DashboardHtml.cs:14` | `workspace.md` |
 | CodeAtlas.Scanner | repo walk, `.codeatlas.json` | `src/CodeAtlas.Scanner/RepositoryScanner.cs:24` | `workspace.md` |
 | CodeAtlas.Analyzers.CSharp | Roslyn and WebForms analysis | `src/CodeAtlas.Analyzers.CSharp/CSharpAnalyzer.cs:18` | `workspace.md` |
 | CodeAtlas.Analyzers.Web | JavaScript HTTP call-site stub | `src/CodeAtlas.Analyzers.Web/JsHttpAnalyzer.cs:9` | `workspace.md` |
