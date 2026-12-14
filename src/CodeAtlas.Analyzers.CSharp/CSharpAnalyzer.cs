@@ -895,7 +895,7 @@ public sealed class CSharpAnalyzer : IAnalyzer
                             AddEdge(caller, localId, EdgeKinds.Calls, span, Confidence.Exact);
                         continue;
                     }
-                    EmitResolvedCall(caller, method, span);
+                    EmitResolvedCall(caller, method, span, IsBaseCall(call));
                 }
                 else
                 {
@@ -909,12 +909,17 @@ public sealed class CSharpAnalyzer : IAnalyzer
         private static bool IsNameOf(InvocationExpressionSyntax call, SemanticModel model) =>
             call.Expression is IdentifierNameSyntax { Identifier.Text: "nameof" } && model.GetConstantValue(call).HasValue;
 
-        private void EmitResolvedCall(string caller, IMethodSymbol bound, SourceSpan span)
+        /// <summary>A <c>base.M()</c> call runs the base method itself: it is never dispatched to an override.</summary>
+        private static bool IsBaseCall(InvocationExpressionSyntax call) =>
+            call.Expression is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax };
+
+        private void EmitResolvedCall(string caller, IMethodSymbol bound, SourceSpan span, bool isBaseCall)
         {
             var method = (bound.ReducedFrom ?? bound).OriginalDefinition;
             var targetId = MethodId(method);
             AddEdge(caller, targetId, EdgeKinds.Calls, span, Confidence.Exact);
 
+            if (isBaseCall) return;
             var viaInterface = method.ContainingType.TypeKind == TypeKind.Interface;
             if (!(viaInterface || method.IsVirtual || method.IsAbstract || method.IsOverride)) return;
             if (!_implementers.TryGetValue(targetId, out var implementers)) return;

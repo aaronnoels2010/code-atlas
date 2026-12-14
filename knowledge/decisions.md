@@ -240,6 +240,7 @@ Why: `list_entry_points` returned 0 for a real WebForms application (53 pages, 2
 - Result on `pfsplus`: `list_entry_points` 0 -> 55 (53 pages, 2 handlers). Nodes 11,441 -> 11,494, edges 26,926 -> 27,184.
 - Anchor change, recorded: `fixtures/csharp-mixed` moves `42b851b7...ec59` -> `ee814d277fe61a1116a16592478f4c2ba0faadd625cacbba941996c676479cef` because its WebForms page gains an endpoint and exposing edges. `web-js` is unchanged. The new value was computed for runtime 10.0.8 from a scan on 10.0.15 by replacing the runtime version in the hashed text. The method reproduces the unchanged `web-js` anchor exactly. Confirm it on a 10.0.8 machine.
 - Not covered: `.ashx`, `.asmx` and `.svc` files; handlers that Web.config maps to a URL; page methods marked `[WebMethod]`; the `Global.asax` start-up methods; classes that implement an handler interface only through a base class that does not bind and is not named in their own base list.
+- Fix found with this data: a `base.M()` call was dispatched to every override of `M`, so each page's `base.OnLoad()` gave a Heuristic edge to the `OnLoad` of every other page. A `base.` call now has one Exact edge to the base method and no dispatch edges (`CSharpAnalyzer.IsBaseCall`). On the real repository this removes 2,396 false edges (27,184 -> 24,788). Fixture anchors are unchanged.
 
 ## Deferred (nits and recall)
 
