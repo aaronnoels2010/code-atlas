@@ -7,12 +7,24 @@ namespace CodeAtlas.Scanner;
 /// <summary>A repository config problem. <see cref="Code"/> is CFG001 to CFG008 (CFG008 is raised by the CLI). The message never contains an absolute path.</summary>
 public sealed class RepoConfigException(string code, string message) : Exception(message) { public string Code { get; } = code; }
 
-/// <summary>The optional <c>.codeatlas.json</c> in the repository root: extra ignore rules and extra extension to language names.</summary>
+/// <summary>A named extra scan root. Its files appear in the graph under <c>&lt;Name&gt;/</c>.</summary>
+public sealed record ScanRoot(string Name, string Path)
+{
+    public static bool IsValidName(string name) => RepoConfig.RootNameIsValid(name);
+}
+
+/// <summary>The optional <c>.codeatlas.json</c> in the repository root: extra ignore rules, extension to language names, extra scan roots and directory links to follow.</summary>
 public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyDictionary<string, string> Languages,
-    IReadOnlyDictionary<string, string>? AnalyzerSettings = null)
+    IReadOnlyDictionary<string, string>? AnalyzerSettings = null, IReadOnlyList<ScanRoot>? ScanRoots = null, IReadOnlyList<string>? LinkPaths = null)
 {
     /// <summary>Analyzer id to the canonical (compact, key-sorted) JSON text of its settings object.</summary>
     public IReadOnlyDictionary<string, string> Analyzers => AnalyzerSettings ?? EmptySettings;
+
+    /// <summary>Extra scan roots, in the order given.</summary>
+    public IReadOnlyList<ScanRoot> Roots => ScanRoots ?? [];
+
+    /// <summary>Repo-relative paths of the directory links to follow, or <c>*</c> for every directory link.</summary>
+    public IReadOnlyList<string> FollowLinks => LinkPaths ?? [];
 
     private static readonly IReadOnlyDictionary<string, string> EmptySettings = new Dictionary<string, string>();
     public const string FileName = ".codeatlas.json";
@@ -25,6 +37,10 @@ public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyD
     internal const int MaxAnalyzers = 16;
     internal const int MaxAnalyzerBytes = 16 * 1024;
     internal const int MaxAnalyzerDepth = 8;
+    internal const int MaxRoots = 32;
+    internal const int MaxRootPathLength = 1024;
+    internal const int MaxFollowLinks = 200;
+    internal const int MaxFollowLinkLength = 512;
     private const int ParseDepthLimit = 64;
 
     private static readonly HashSet<string> BuiltInExtensions = new(StringComparer.Ordinal)
@@ -37,7 +53,7 @@ public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyD
         "cobol", "jcl", "csharp", "javascript", "typescript", "vue", "webforms-markup", "razor", "xaml", "msbuild", Scanner.Languages.Unknown,
     };
 
-    public bool IsEmpty => Ignore.Count == 0 && Languages.Count == 0 && Analyzers.Count == 0;
+    public bool IsEmpty => Ignore.Count == 0 && Languages.Count == 0 && Analyzers.Count == 0 && Roots.Count == 0 && FollowLinks.Count == 0;
 
     /// <summary>Empty when <see cref="IsEmpty"/>. Else compact JSON with sorted, distinct rules and a key-sorted map. An empty section is omitted.</summary>
     public string Canonical()
@@ -64,6 +80,24 @@ public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyD
                 w.WriteStartObject("analyzers");
                 foreach (var kv in Analyzers.OrderBy(kv => kv.Key, StringComparer.Ordinal)) { w.WritePropertyName(kv.Key); w.WriteRawValue(kv.Value, skipInputValidation: true); }
                 w.WriteEndObject();
+            }
+            if (Roots.Count > 0)
+            {
+                w.WriteStartArray("roots");
+                foreach (var root in Roots.OrderBy(r => r.Name, StringComparer.Ordinal))
+                {
+                    w.WriteStartObject();
+                    w.WriteString("name", root.Name);
+                    w.WriteString("path", root.Path);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            }
+            if (FollowLinks.Count > 0)
+            {
+                w.WriteStartArray("followLinks");
+                foreach (var link in FollowLinks.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) w.WriteStringValue(link);
+                w.WriteEndArray();
             }
             w.WriteEndObject();
         }
@@ -133,12 +167,53 @@ public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyD
     private static RepoConfig Build(JsonElement root)
     {
         // Check every key first, in ordinal order, so the result does not depend on the key order in the file.
-        var unknown = root.EnumerateObject().Select(p => p.Name).Where(n => n is not ("ignore" or "languages" or "analyzers")).Order(StringComparer.Ordinal).FirstOrDefault();
+        var unknown = root.EnumerateObject().Select(p => p.Name).Where(n => n is not ("ignore" or "languages" or "analyzers" or "roots" or "followLinks")).Order(StringComparer.Ordinal).FirstOrDefault();
         if (unknown is not null) throw Fail(ScannerTexts.CodeConfigUnknownKey, ScannerTexts.ConfigUnknownKey(unknown));
         var ignore = root.TryGetProperty("ignore", out var i) ? ReadIgnore(i) : [];
         var languages = root.TryGetProperty("languages", out var l) ? ReadLanguages(l) : new Dictionary<string, string>(StringComparer.Ordinal);
         var analyzers = root.TryGetProperty("analyzers", out var a) ? ReadAnalyzers(a) : new Dictionary<string, string>(StringComparer.Ordinal);
-        return new RepoConfig(ignore, languages, analyzers);
+        var roots = root.TryGetProperty("roots", out var r) ? ReadRoots(r) : null;
+        var links = root.TryGetProperty("followLinks", out var f) ? ReadFollowLinks(f) : null;
+        return new RepoConfig(ignore, languages, analyzers, roots, links);
+    }
+
+    /// <summary>Letters, digits, . _ - ; 1 to 64 characters; starts with a letter or digit. Safe as the first segment of a graph path.</summary>
+    internal static bool RootNameIsValid(string name) => RootNamePattern().IsMatch(name);
+
+    private static List<ScanRoot> ReadRoots(JsonElement element)
+    {
+        var bad = Fail(ScannerTexts.CodeConfigRoots, ScannerTexts.ConfigRoots);
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() > MaxRoots) throw bad;
+        var roots = new List<ScanRoot>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || item.EnumerateObject().Count() != 2) throw bad;
+            if (!item.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String) throw bad;
+            if (!item.TryGetProperty("path", out var p) || p.ValueKind != JsonValueKind.String) throw bad;
+            var name = n.GetString()!;
+            var path = p.GetString()!;
+            if (!RootNameIsValid(name) || !names.Add(name)) throw bad;
+            if (path.Length is 0 or > MaxRootPathLength || path.Any(char.IsControl) || !System.IO.Path.IsPathFullyQualified(path)) throw bad;
+            roots.Add(new ScanRoot(name, path));
+        }
+        return roots;
+    }
+
+    private static string[] ReadFollowLinks(JsonElement element)
+    {
+        var bad = Fail(ScannerTexts.CodeConfigFollowLinks, ScannerTexts.ConfigFollowLinks);
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() > MaxFollowLinks) throw bad;
+        var links = new List<string>();
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String) throw bad;
+            var link = item.GetString()!.Trim().TrimEnd('/');
+            if (link.Length is 0 or > MaxFollowLinkLength || link.Any(c => char.IsControl(c) || c == '\\') || link[0] == '/') throw bad;
+            if (link != "*" && link.Split('/').Any(s => s is "" or "." or "..")) throw bad;
+            links.Add(link);
+        }
+        return links.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>Nesting depth of the document (the root object is level 1), not counting what is below the values of <c>analyzers</c>: those have their own cap.</summary>
@@ -256,5 +331,6 @@ public sealed partial record RepoConfig(IReadOnlyList<string> Ignore, IReadOnlyD
     private static RepoConfigException Fail(string code, string message) => new(code, message);
 
     [GeneratedRegex(@"^\.[a-z0-9]{1,16}\z")] private static partial Regex ExtensionPattern();
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z")] private static partial Regex RootNamePattern();
     [GeneratedRegex(@"^[a-z][a-z0-9-]{0,31}\z")] private static partial Regex LanguagePattern();
 }

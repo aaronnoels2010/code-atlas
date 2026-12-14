@@ -29,12 +29,34 @@ public sealed record WorkOrder(string RepoRoot, IReadOnlyList<ScannedFile> Files
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, string>? Settings = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    ReferenceSet? References = null)
+    ReferenceSet? References = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyDictionary<string, string>? Roots = null)
 {
     // Settings: key = the analyzer's SettingsKey, value = the canonical settings JSON text. Null when no analyzer has settings.
-    /// <summary>Full on-disk path of an NFC repo-relative path, using the on-disk name when it differs.</summary>
-    public string ResolvePath(string repoRelative) =>
-        Path.Combine(RepoRoot, (DiskPaths?.GetValueOrDefault(repoRelative) ?? repoRelative).Replace('/', Path.DirectorySeparatorChar));
+    // Roots: extra scan roots. Key = the first segment of the repo-relative paths of that root, value = the absolute directory. Null when there is one root.
+    /// <summary>
+    /// Full on-disk path of an NFC repo-relative path, using the on-disk name when it differs.
+    /// A path under an extra root is resolved in that root's directory, and its disk name is relative to that directory.
+    /// </summary>
+    public string ResolvePath(string repoRelative)
+    {
+        var (directory, inner) = Locate(repoRelative);
+        return Path.Combine(directory, (DiskPaths?.GetValueOrDefault(repoRelative) ?? inner).Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    /// <summary>True when the path belongs to an extra scan root, so it is not under <see cref="RepoRoot"/>.</summary>
+    public bool IsInExtraRoot(string repoRelative) => Locate(repoRelative).Directory != RepoRoot;
+
+    private (string Directory, string Inner) Locate(string repoRelative)
+    {
+        if (Roots is { Count: > 0 })
+        {
+            var slash = repoRelative.IndexOf('/');
+            if (slash > 0 && Roots.TryGetValue(repoRelative[..slash], out var directory)) return (directory, repoRelative[(slash + 1)..]);
+        }
+        return (RepoRoot, repoRelative);
+    }
 }
 
 public interface IAnalyzer

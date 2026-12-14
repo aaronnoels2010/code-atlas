@@ -20,6 +20,8 @@ internal static class CliHarness
     public static string FixtureRoot { get; } = Find("fixtures/csharp-mixed");
     public static string WebJsRoot { get; } = Find("fixtures/web-js");
 
+    public static string Fixture(string name) => Find("fixtures/" + name);
+
     /// <summary>Copies a fixture into a fresh temp directory (never edit the fixture itself).</summary>
     public static string CopyOf(string fixtureRoot, string name)
     {

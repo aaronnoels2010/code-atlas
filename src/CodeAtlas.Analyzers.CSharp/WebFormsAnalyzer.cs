@@ -28,7 +28,7 @@ public sealed class WebFormsAnalyzer : IAnalyzer
     private readonly Regex _identifier;
 
     public string Id => "webforms-markup";
-    public string Version => "0.2.0+rt" + Environment.Version;
+    public string Version => "0.2.0+rt" + RuntimeVersion.Current;
 
     public WebFormsAnalyzer() : this(DefaultMatchTimeout)
     {

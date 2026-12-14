@@ -1,0 +1,2 @@
+# File content hashes are in the snapshot ID, so fixtures must be byte-identical on every OS.
+fixtures/** text eol=lf

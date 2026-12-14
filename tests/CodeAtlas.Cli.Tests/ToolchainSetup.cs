@@ -19,6 +19,8 @@ internal static class ToolchainSetup
     {
         // The anchor hashes were made without framework reference assemblies. Child processes inherit this value.
         Environment.SetEnvironmentVariable("CODEATLAS_FRAMEWORK_REFERENCES", "off");
+        // The anchors were made on runtime 10.0.8. The C# analyzer version carries the runtime, so pin it here.
+        Environment.SetEnvironmentVariable("CODEATLAS_RUNTIME_VERSION", "10.0.8");
         if (ModulesDir is not null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable)))
             Environment.SetEnvironmentVariable(Variable, ModulesDir);
     }

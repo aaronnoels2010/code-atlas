@@ -41,6 +41,7 @@ Details and open questions: `decisions.md`.
 | `cobol-dialects.md` | COBOL dialect settings in `.codeatlas.json` |
 | `ai-harness-install.md` | install the MCP server in an AI harness |
 | `adding-languages.md` | add a language analyzer or change one language |
+| `scan-roots-and-links.md` | extra scan roots, directory links, UNC, `--prescan` report |
 
 ## Not here
 

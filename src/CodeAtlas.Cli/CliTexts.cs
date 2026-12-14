@@ -23,7 +23,7 @@ public static class CliTexts
 
     public const string Usage =
         "Usage:\n" +
-        "  codeatlas scan <repo> [--out <dir>] [--in-process] [--deadline <seconds>] [--references <dir|file>]...\n" +
+        "  codeatlas scan <repo> [--out <dir>] [--in-process] [--deadline <seconds>] [--references <dir|file>]... [--root [<name>=]<dir>]... [--prescan] [--io-threads <n>]\n" +
         "  codeatlas search <text> --snapshot <dir>\n" +
         "  codeatlas callers <symbol> --snapshot <dir>\n" +
         "  codeatlas callees <symbol> --snapshot <dir>\n" +
@@ -31,13 +31,73 @@ public static class CliTexts
         "  codeatlas graph <snapshot> --out <file.html>\n" +
         "  codeatlas mcp [--snapshot <dir>]\n" +
         "  (scan runs each analyzer in its own process; --deadline is the limit in seconds for each one, default 300)\n" +
-        "  (scan reads an optional .codeatlas.json in <repo>: extra ignore rules, extension to language names and analyzer settings)\n" +
+        "  (scan reads an optional .codeatlas.json in <repo>: extra ignore rules, extension to language names, analyzer settings, extra scan roots and the directory links to follow)\n" +
+        "  (--root adds another directory, a local folder or a UNC share, read in place. Its files appear as <name>/<path>. Repeat it for more. A root is also set in the roots section of .codeatlas.json)\n" +
+        "  (--prescan reads only the directory listings and prints what a scan would read: files, bytes, location, extensions, workers, estimated memory and output size. It writes nothing)\n" +
+        "  (--io-threads sets how many files the scanner reads and hashes at once, 1 to 64. Default: the CPU count (at most 8) for a local root, 8 for a network root)\n" +
+        "  (a directory link is not scanned unless followLinks in .codeatlas.json lists it. Ignored links are reported as SCAN003)\n" +
         "  (without --out, scan writes to <root>/<repo folder name>, where <root> is the environment variable CODEATLAS_SNAPSHOTS)\n" +
         "  (--references adds the assemblies in a folder, or one assembly file, to every C# project; repeat it for more. Legacy .NET Framework projects bind against the reference assemblies of their framework when found; CODEATLAS_FRAMEWORK_REFERENCES=off turns that off or names another folder)\n" +
         "  (mcp serves one snapshot directory, or every snapshot in a root directory; without --snapshot it uses CODEATLAS_SNAPSHOT, then CODEATLAS_SNAPSHOTS)\n" +
         "Exit codes: 0 ok (diff: no difference), 1 not found, error or difference, 2 ambiguous or usage.";
 
     public const string InProcessOption = "--in-process";
+    public const string PreScanOption = "--prescan";
+    public const string IoThreadsOption = "--io-threads";
+    public static string InvalidIoThreads(string value, int max) => $"'{IoThreadsOption}' must be a whole number from 1 to {max}, not '{value}'.";
+    public const string RootOption = "--root";
+    public const string RootNeedsPath = "'--root' needs a directory after '='.";
+    public static string RootNameInvalid(string text) =>
+        $"'--root {text}' has no usable name. Write --root <name>=<dir>, where the name has 1 to 64 letters, digits, '.', '_' or '-' and starts with a letter or digit.";
+    public static string RootNameDuplicate(string name) => $"The scan root name '{name}' is used twice (--root or the roots section of {RepoConfig.FileName}).";
+    public static string RootNotFound(string name) => $"Scan root '{name}' not found or not a directory.";
+    public static string IgnoredLinks(int count) =>
+        $"Ignored {count} directory link(s) and did not scan their targets. List them in followLinks of {RepoConfig.FileName} to scan them; see diagnostic SCAN003.";
+
+    private static readonly System.Globalization.CultureInfo Invariant = System.Globalization.CultureInfo.InvariantCulture;
+
+    public static string Bytes(long bytes)
+    {
+        string[] units = ["B", "KiB", "MiB", "GiB", "TiB"];
+        var value = (double)bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
+        return unit == 0 ? string.Create(Invariant, $"{bytes} B") : string.Create(Invariant, $"{value:0.#} {units[unit]}");
+    }
+
+    private static string LocationName(RootLocation location) => location switch
+    {
+        RootLocation.NetworkShare => "network share",
+        RootLocation.NetworkDrive => "network drive",
+        _ => "local",
+    };
+
+    /// <summary>The pre-scan report, one line each. Sizes marked with ~ are estimates.</summary>
+    public static IEnumerable<string> PreScanLines(PreScanReport r)
+    {
+        yield return "Pre-scan report";
+        yield return string.Create(Invariant, $"Files: {r.FileCount}");
+        yield return string.Create(Invariant, $"Total size: {Bytes(r.TotalBytes)} ({r.TotalBytes} bytes)");
+        yield return string.Create(Invariant, $"Roots: {r.Roots.Count}");
+        foreach (var root in r.Roots)
+        {
+            var name = root.Name.Length == 0 ? "(main)" : root.Name;
+            yield return string.Create(Invariant, $"  {name}: {LocationName(root.Location)}, {root.Path}, {root.Files} files, {Bytes(root.Bytes)}");
+        }
+        var network = r.Roots.Where(x => x.Location != RootLocation.Local).ToList();
+        yield return network.Count == 0
+            ? "Network location: none"
+            : string.Create(Invariant, $"Network location: {network.Count} of {r.Roots.Count} roots ({string.Join(", ", network.Select(x => LocationName(x.Location)).Distinct())})");
+        yield return string.Create(Invariant, $"Selected extensions: {(r.Extensions.Count == 0 ? "none" : string.Join(", ", r.Extensions.Select(e => $"{e.Extension} ({e.Language}) {e.Files} file(s) {Bytes(e.Bytes)}")))}");
+        yield return string.Create(Invariant, $"Files read by analyzers: {r.AnalyzedFileCount} ({Bytes(r.AnalyzedBytes)})");
+        yield return r.WorkerCount == 0
+            ? "Workers: 0 (analyzers run in this process)"
+            : string.Create(Invariant, $"Workers: {r.WorkerCount} analyzer processes, one at a time");
+        yield return string.Create(Invariant, $"Estimated memory: ~{Bytes(r.EstimatedMemoryBytes)}");
+        yield return string.Create(Invariant, $"Expected output size: ~{Bytes(r.ExpectedOutputBytes)}");
+        if (r.IgnoredLinkCount > 0)
+            yield return string.Create(Invariant, $"Ignored directory links: {r.IgnoredLinkCount} (list them in followLinks of {RepoConfig.FileName} to scan them)");
+    }
     public const string DeadlineOption = "--deadline";
     public const string DeadlineWithInProcess = "'--deadline' cannot be used with '--in-process': the deadline applies to worker processes only.";
     public static string InvalidDeadline(string value, int max) => $"'{DeadlineOption}' must be a whole number of seconds from 1 to {max}, not '{value}'.";

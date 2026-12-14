@@ -38,7 +38,17 @@ public sealed class FrontendAnalyzer : IAnalyzer
     public GraphFragment Analyze(WorkOrder order, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        var files = order.Files.Where(IsFrontend).OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        var all = order.Files.Where(IsFrontend).OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        var files = all.Where(f => !order.IsInExtraRoot(f.Path)).ToList();
+        var fragment = AnalyzeFiles(order, files, ct);
+        var skipped = all.Count - files.Count;
+        if (skipped == 0) return fragment;
+        var note = Diag(FrontendTexts.ExtraRootSkippedCode, string.Format(System.Globalization.CultureInfo.InvariantCulture, FrontendTexts.ExtraRootSkippedMessage, skipped));
+        return new GraphFragment(fragment.Nodes, fragment.Edges, fragment.Diagnostics.Append(note).ToList());
+    }
+
+    private GraphFragment AnalyzeFiles(WorkOrder order, List<ScannedFile> files, CancellationToken ct)
+    {
         if (files.Count == 0) return Empty([]);
 
         var node = _options.NodePath ?? _locator.FindNode();

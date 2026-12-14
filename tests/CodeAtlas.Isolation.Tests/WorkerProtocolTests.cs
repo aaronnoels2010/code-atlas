@@ -20,6 +20,15 @@ public class WorkerProtocolTests
     }
 
     [Fact]
+    public void Order_roots_round_trip_and_are_absent_when_null()
+    {
+        var order = Samples.Order() with { Roots = new Dictionary<string, string> { ["share"] = "/srv/share" } };
+        var json = WorkerProtocol.WriteOrder(order);
+        Assert.Equal("/srv/share", Read(json).Roots!["share"]);
+        Assert.DoesNotContain("roots", WorkerProtocol.WriteOrder(Samples.Order()), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Order_without_disk_paths_round_trips_null()
     {
         var order = Samples.Order() with { DiskPaths = null };

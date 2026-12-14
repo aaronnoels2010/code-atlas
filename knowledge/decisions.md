@@ -74,6 +74,15 @@ Owner choice (user, 2026-12-08): "Move on to process isolation". Taken by the fa
   - No partial results from a killed worker (progress protocol, retry without the hanging project). `WireJson` copies `Canonical` (a byte-equality test guards drift). Stderr tail is capped in chars, not bytes.
   - Sandboxing (file system, network), pooled workers, Windows: not in scope.
 
+## Scan roots, directory links and pre-scan report (2026-12-14)
+
+User scope: items 1, 8 and 9 of the improvement list only (scan roots, pre-scan report, link and UNC support). Guide: `scan-roots-and-links.md`.
+
+- Roots: `--root [<name>=]<dir>` and `roots` in `.codeatlas.json` (CFG009). Each root is scanned as its own tree and merged under a `<name>/` prefix, so a root keeps its own `.gitignore` and project parsing. Rejected: one walk over a virtual union of roots (breaks `.gitignore` and project path rules); relative root paths in the file (the meaning would depend on the working directory).
+- Links: a directory link is followed only when `followLinks` lists it or is `*` (CFG010); the default stays "not followed", now with a clear SCAN003 text and a stderr count. Loops are found by comparing the link target with the real directories on the walk (SCAN012). Rejected: always follow (a link out of the repo would read files the user did not name).
+- Pre-scan: `--prescan` walks without hashes (sizes from the directory listing). Memory and output sizes are rough formulas; output was checked on 6 fixtures (within about 2x), memory was not measured.
+- Anchors: no config means the same options text. On Windows the anchor tests failed for two reasons, both fixed on 2026-12-14: (1) `core.autocrlf=true` checked the fixtures out with CRLF, and file content hashes are in the snapshot ID, so `.gitattributes` now forces `fixtures/** eol=lf`; (2) the C# analyzer version carries the runtime (`0.2.0+rt<version>`) and the anchors were made on 10.0.8, so the new env var `CODEATLAS_RUNTIME_VERSION` overrides the runtime text, and the CLI test host pins it to `10.0.8` (child workers inherit it). With both, all anchors (including the `csharp-mixed` value computed for 10.0.8) match on runtime 10.0.16. After a fresh clone with CRLF fixtures, re-checkout `fixtures/`.
+
 ## Repo config `.codeatlas.json` (run 20261209-repo-config)
 
 Owner choice (user, 2026-12-09): start with a repository config as the first step to open the scan for new languages and repo tweaks. Taken by the factory (reversible): the points below. Status: built and verified on macOS; not committed.

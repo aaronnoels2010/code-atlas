@@ -27,9 +27,9 @@ public sealed class CSharpAnalyzer : IAnalyzer
     internal static string VersionFor(string runtimeVersion) => "0.2.0+rt" + runtimeVersion;
 
     /// <summary>Version of a default-constructed analyzer; what the other analyzer writes on the shared <c>ext::</c> nodes.</summary>
-    internal static string DefaultVersion => VersionFor(Environment.Version.ToString());
+    internal static string DefaultVersion => VersionFor(RuntimeVersion.Current);
 
-    public CSharpAnalyzer() : this(Environment.Version.ToString())
+    public CSharpAnalyzer() : this(RuntimeVersion.Current)
     {
     }
 

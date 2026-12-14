@@ -106,10 +106,18 @@ internal static class ProjectParser
             && !nestedDirs.Any(n => f.Path.StartsWith(n + "/", StringComparison.Ordinal))).ToList();
     }
 
-    /// <summary>NFC repo-relative path of an include, or null when it leaves the repo root.</summary>
+    /// <summary>NFC repo-relative path of an include, or null when it leaves the repo root or is too long to be a path.</summary>
     private static string? Resolve(string root, string dir, string include)
     {
-        var full = Path.GetFullPath(Path.Combine(root, dir, include.Replace('\\', '/')));
+        string full;
+        try
+        {
+            full = Path.GetFullPath(Path.Combine(root, dir, include.Replace('\\', '/')));
+        }
+        catch (Exception e) when (e is PathTooLongException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
         var rel = Path.GetRelativePath(root, full).Replace('\\', '/').Normalize(NormalizationForm.FormC);
         return rel == ".." || rel.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(rel) ? null : rel;
     }

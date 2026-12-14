@@ -79,6 +79,7 @@ public static class CliApp
         Func<string?, string?> fallback = command switch
         {
             "mcp" => _ => Lookup(environment, SnapshotEnvironmentVariable) ?? root,
+            "scan" when scanOptions.PreScan => _ => "",
             "scan" => repo => root is not null && repo is not null && RepositoryFolderName(repo) is { } name ? Path.Combine(root, name) : null,
             _ => _ => null,
         };
@@ -89,7 +90,7 @@ public static class CliApp
         {
             return command switch
             {
-                "scan" => Scan(positional!, option, ResolvePipeline(pipeline, scanOptions), scanOptions.References, name => Lookup(environment, name), stdout, stderr, ct),
+                "scan" => Scan(positional!, option, ResolvePipeline(pipeline, scanOptions), scanOptions, name => Lookup(environment, name), stdout, stderr, ct),
                 "graph" => Graph(positional!, option, stdout, stderr),
                 "mcp" => await Mcp(option, stdin, stdoutStream, ct),
                 _ => Query(command, positional!, option, stdout, stderr),
@@ -106,9 +107,9 @@ public static class CliApp
         }
     }
 
-    private sealed record ScanFlags(bool InProcess, int DeadlineSeconds, IReadOnlyList<string> References)
+    private sealed record ScanFlags(bool InProcess, int DeadlineSeconds, IReadOnlyList<string> References, IReadOnlyList<ScanRoot> Roots, bool PreScan, int? IoThreads = null)
     {
-        public static ScanFlags Default { get; } = new(false, DefaultDeadlineSeconds, []);
+        public static ScanFlags Default { get; } = new(false, DefaultDeadlineSeconds, [], [], false);
     }
 
     private const int DefaultDeadlineSeconds = 300, MaxDeadlineSeconds = 86400;
@@ -134,10 +135,31 @@ public static class CliApp
         var deadlineGiven = false;
         var deadline = DefaultDeadlineSeconds;
         List<string> references = [];
+        List<ScanRoot> roots = [];
+        var preScan = false;
+        int? ioThreads = null;
         List<string> remaining = [];
         for (var i = 0; i < rest.Length; i++)
         {
             if (rest[i] == CliTexts.InProcessOption) inProcess = true;
+            else if (rest[i] == CliTexts.PreScanOption) preScan = true;
+            else if (rest[i] == CliTexts.IoThreadsOption)
+            {
+                if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument("scan", CliTexts.IoThreadsOption + " <n>")); return false; }
+                var text = rest[++i];
+                if (!int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) || n < 1 || n > RepositoryScanner.MaxConcurrencyLimit)
+                {
+                    stderr.WriteLine(CliTexts.InvalidIoThreads(text, RepositoryScanner.MaxConcurrencyLimit));
+                    return false;
+                }
+                ioThreads = n;
+            }
+            else if (rest[i] == CliTexts.RootOption)
+            {
+                if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument("scan", CliTexts.RootOption + " [<name>=]<dir>")); return false; }
+                if (!TryParseRoot(rest[++i], roots, out var root, out var problem)) { stderr.WriteLine(problem); return false; }
+                roots.Add(root);
+            }
             else if (rest[i] == CliTexts.ReferencesOption)
             {
                 if (i + 1 >= rest.Length) { stderr.WriteLine(CliTexts.MissingArgument("scan", CliTexts.ReferencesOption + " <dir>")); return false; }
@@ -161,7 +183,25 @@ public static class CliApp
         }
         if (inProcess && deadlineGiven) { stderr.WriteLine(CliTexts.DeadlineWithInProcess); return false; }
         rest = remaining.ToArray();
-        flags = new ScanFlags(inProcess, deadline, references);
+        flags = new ScanFlags(inProcess, deadline, references, roots, preScan, ioThreads);
+        return true;
+    }
+
+    /// <summary><c>name=dir</c>, or just <c>dir</c> when the folder name is a valid root name. The directory is made absolute here.</summary>
+    private static bool TryParseRoot(string text, IReadOnlyList<ScanRoot> given, out ScanRoot root, out string problem)
+    {
+        root = null!;
+        problem = "";
+        var eq = text.IndexOf('=');
+        string? name = null;
+        var path = text;
+        if (eq > 0 && ScanRoot.IsValidName(text[..eq])) (name, path) = (text[..eq], text[(eq + 1)..]);
+        if (path.Length == 0) { problem = CliTexts.RootNeedsPath; return false; }
+        var full = Path.GetFullPath(path);
+        name ??= Path.GetFileName(Path.TrimEndingDirectorySeparator(full));
+        if (!ScanRoot.IsValidName(name)) { problem = CliTexts.RootNameInvalid(text); return false; }
+        if (given.Any(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))) { problem = CliTexts.RootNameDuplicate(name); return false; }
+        root = new ScanRoot(name, full);
         return true;
     }
 
@@ -250,9 +290,10 @@ public static class CliApp
         return Failure;
     }
 
-    private static int Scan(string repo, string outDir, ScanPipeline pipeline, IReadOnlyList<string> referencePaths, Func<string, string?> environment,
+    private static int Scan(string repo, string outDir, ScanPipeline pipeline, ScanFlags flags, Func<string, string?> environment,
         TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
+        var referencePaths = flags.References;
         if (!Directory.Exists(repo))
         {
             stderr.WriteLine(CliTexts.RepositoryNotFound(repo));
@@ -270,6 +311,23 @@ public static class CliApp
             return UsageError;
         }
 
+        if (flags.Roots.Count > 0)
+        {
+            var configured = config?.Roots ?? [];
+            if (flags.Roots.FirstOrDefault(r => configured.Any(c => string.Equals(c.Name, r.Name, StringComparison.OrdinalIgnoreCase))) is { } clash)
+            {
+                stderr.WriteLine(CliTexts.RootNameDuplicate(clash.Name));
+                return UsageError;
+            }
+            config = (config ?? new RepoConfig([], new Dictionary<string, string>())) with { ScanRoots = [.. configured, .. flags.Roots] };
+        }
+        // A missing root stops the scan: a share that is down must not give a snapshot that silently lacks its files.
+        if (config?.Roots.FirstOrDefault(r => !Directory.Exists(r.Path)) is { } missing)
+        {
+            stderr.WriteLine(CliTexts.RootNotFound(missing.Name));
+            return Failure;
+        }
+
         var settings = AnalyzerSettings.Resolve(config, pipeline.Analyzers);
         if (settings.Problems.Count > 0)
         {
@@ -277,10 +335,20 @@ public static class CliApp
             return UsageError;
         }
 
-        var scan = RepositoryScanner.Scan(repo, new ScanOptions(Config: config), ct);
+        var scan = RepositoryScanner.Scan(repo, new ScanOptions(Config: config, ComputeHashes: !flags.PreScan, MaxConcurrency: flags.IoThreads), ct);
+        var order = new WorkOrder(Path.GetFullPath(repo), scan.Files, scan.Projects, scan.DiskPaths,
+            Roots: scan.Roots.Count > 0 ? scan.Roots : null);
+        if (flags.PreScan)
+        {
+            var workers = pipeline.Analyzers.Count(a => a is ProcessAnalyzer && a.CanAnalyze(settings.OrderFor(a, order)));
+            foreach (var line in CliTexts.PreScanLines(PreScanReport.Create(repo, scan, workers))) stdout.WriteLine(line);
+            return Ok;
+        }
+        if (scan.IgnoredLinks.Count > 0) stderr.WriteLine(CliTexts.IgnoredLinks(scan.IgnoredLinks.Count));
+
         var references = ReferenceResolver.Resolve(scan.Projects, referencePaths, environment);
         foreach (var note in references.Notes) stderr.WriteLine(note);
-        var order = new WorkOrder(Path.GetFullPath(repo), scan.Files, scan.Projects, scan.DiskPaths, References: references.Set);
+        order = order with { References = references.Set };
 
         var builder = new GraphBuilder();
         builder.Add(new GraphFragment([], [], scan.Diagnostics));

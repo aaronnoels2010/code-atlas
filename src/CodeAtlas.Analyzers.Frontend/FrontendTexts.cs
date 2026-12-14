@@ -17,7 +17,9 @@ internal static class FrontendTexts
     public const string NodeTimeoutCode = "frontend.node-timeout";
     public const string NodeProtocolCode = "frontend.node-protocol";
     public const string ElementDroppedCode = "frontend.element-dropped";
+    public const string ExtraRootSkippedCode = "frontend.extra-root-skipped";
 
+    public const string ExtraRootSkippedMessage = "{0} TypeScript, Vue or Angular template files in extra scan roots were not analyzed, because the TypeScript compiler host reads the main root only.";
     public const string NodeMissingMessage = "Node.js was not found or could not run. Install Node.js 18 or newer, or set CODEATLAS_NODE. TypeScript and Vue files are not analyzed.";
     public const string NodeTooOldMessage = "Node.js {0} is older than the minimum version {1}. TypeScript and Vue files are not analyzed.";
     public const string ToolchainMissingMessage = "The TypeScript toolchain was not found. Run: npm ci --ignore-scripts --prefix src/CodeAtlas.Analyzers.Frontend/node (or set CODEATLAS_NODE_MODULES). TypeScript and Vue files are not analyzed.";

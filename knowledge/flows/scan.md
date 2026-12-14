@@ -1,7 +1,7 @@
 # scan: repo to snapshot
 
-Entry: `codeatlas scan <repo> --out <dir> [--in-process] [--deadline <s>]`   src/CodeAtlas.Cli/CliApp.cs:229
-Output: the snapshot ID alone on stdout; a summary line on stderr. Exit codes: Ok 0, Failure 1, UsageError 2, Cancelled 130 (CliApp.cs:23).
+Entry: `codeatlas scan <repo> --out <dir> [--in-process] [--deadline <s>] [--root [<name>=]<dir>]... [--prescan]`   src/CodeAtlas.Cli/CliApp.cs:229
+Output: the snapshot ID alone on stdout; a summary line on stderr. Exit codes: Ok 0, Failure 1, UsageError 2, Cancelled 130 (CliApp.cs:23). `--prescan` prints the pre-scan report on stdout instead and writes nothing (guide: `knowledge/scan-roots-and-links.md`).
 
 ## Steps
 
@@ -23,7 +23,11 @@ Output: the snapshot ID alone on stdout; a summary line on stderr. Exit codes: O
 | Condition | Result | Where |
 | --- | --- | --- |
 | `<repo>` is not a directory | exit 1 | CliApp.cs:231 |
-| `.codeatlas.json` invalid (CFG001 to CFG007) | exit 2, before any scan work | CliApp.cs:242 |
+| `.codeatlas.json` invalid (CFG001 to CFG007, CFG009, CFG010) | exit 2, before any scan work | CliApp.cs:242 |
+| `--root` name given twice, or equal to a config root name | exit 2 | CliApp.cs (Scan) |
+| A root directory does not exist | exit 1, nothing written | CliApp.cs (Scan) |
+| `--prescan` | scan without hashes, report on stdout, exit 0, no analyzer, no snapshot | CliApp.cs (Scan) |
+| A directory link is not in `followLinks` | link skipped, SCAN003, stderr `Ignored N directory link(s)` | RepositoryScanner.cs (FollowOrReport) |
 | An analyzer rejects its settings (CFG008) | exit 2, all messages printed | CliApp.cs:249 |
 | `--in-process` | analyzers run in the host, no child, no deadline | CliApp.cs:114 |
 | `CanAnalyze(settings-order)` is false | analyzer is skipped; its version is not in the manifest. A COBOL `extensions` setting counts, also with no built-in COBOL file | CliApp.cs:262 |

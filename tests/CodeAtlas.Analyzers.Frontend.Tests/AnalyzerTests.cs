@@ -192,6 +192,19 @@ public class AnalyzerTests
     }
 
     [Fact]
+    public void Files_of_an_extra_root_are_not_sent_to_node_and_give_one_diagnostic()
+    {
+        var order = new WorkOrder("/r", [new ScannedFile("share/a.ts", "typescript", "h", 1), new ScannedFile("share/b.vue", "vue", "h", 1)], [],
+            Roots: new Dictionary<string, string> { ["share"] = "/srv/share" });
+        var fragment = new FrontendAnalyzer().Analyze(order);
+
+        Assert.Empty(fragment.Nodes);
+        var d = Assert.Single(fragment.Diagnostics);
+        Assert.Equal("frontend.extra-root-skipped", d.Code);
+        Assert.Contains("2 TypeScript", d.Message);
+    }
+
+    [Fact]
     public void Cancel_kills_the_whole_process_tree_and_throws()
     {
         if (OperatingSystem.IsWindows()) return; // $$ and $! in an MSYS sh are not Windows process ids
