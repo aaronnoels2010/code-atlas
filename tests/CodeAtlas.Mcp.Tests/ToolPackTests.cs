@@ -325,7 +325,7 @@ public class ToolPackTests
         Assert.Equal("0.2.0", rs[0].GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
         var names = rs[1].GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
         Assert.Equal(["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees",
-            "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots",
+            "impact_analysis", "change_impact", "get_dependencies", "list_diagnostics", "diff_snapshots",
             "list_entry_points", "trace_flow", "find_path"], names);
     }
 

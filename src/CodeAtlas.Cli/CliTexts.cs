@@ -28,7 +28,11 @@ public static class CliTexts
         "  codeatlas callers <symbol> --snapshot <dir>\n" +
         "  codeatlas callees <symbol> --snapshot <dir>\n" +
         "  codeatlas diff <snapshotA> <snapshotB> [--ignore-moves]\n" +
-        "  codeatlas graph <snapshot> --out <file.html>\n" +
+        "  codeatlas impact <base> <head> [--config <file>] [--max-depth N] [--max-nodes N] [--max-gaps N] [--out <file>]\n" +
+        "  codeatlas insights <snapshot> [--config <file>] [--repo <dir> [--history-config <file>]] [--out <file>]\n" +
+        "  codeatlas audit <snapshot> [--config <file>] [--rules <file>] [--baseline <file>] [--format json|sarif] [--out <file>] [--fail-on error|warning|note|never]\n" +
+        "  codeatlas health <snapshot> [--config <file>] [--rules <file>] [--baseline <file>] [--health-config <file>] [--out <file>]\n" +
+        "  codeatlas graph <snapshot> --out <file.html> [--config <file>] [--rules <file>] [--baseline <file>] [--health-config <file>] [--base <snapshot>]\n" +
         "  codeatlas mcp [--snapshot <dir>]\n" +
         "  (scan runs each analyzer in its own process; --deadline is the limit in seconds for each one, default 300)\n" +
         "  (scan reads an optional .codeatlas.json in <repo>: extra ignore rules, extension to language names, analyzer settings, extra scan roots and the directory links to follow)\n" +
@@ -36,10 +40,19 @@ public static class CliTexts
         "  (--prescan reads only the directory listings and prints what a scan would read: files, bytes, location, extensions, workers, estimated memory and output size. It writes nothing)\n" +
         "  (--io-threads sets how many files the scanner reads and hashes at once, 1 to 64. Default: the CPU count (at most 8) for a local root, 8 for a network root)\n" +
         "  (a directory link is not scanned unless followLinks in .codeatlas.json lists it. Ignored links are reported as SCAN003)\n" +
+        "  (insights builds a deterministic insights/1 architecture artifact; without --out it prints JSON, with --out it writes the file and prints its path)\n" +
+        "  (impact compares <base> with <head> over one repository and prints a change-impact/1 report with changed symbols, reverse impact grouped by file/module/endpoint/job/test, unresolved gaps and truncation flags)\n" +
+        "  (insights --repo reads bounded local Git history for churn and ownership; --history-config reads history/1 settings; missing history is a diagnostic, not a failure)\n" +
+        "  (--config reads a separate analysis/1 JSON object with modules [{id, name, layer, paths, projects, namespaces}]; it does not change snapshot IDs)\n" +
+        "  (audit evaluates the built-in architecture rule pack over insights/1 and prints audit/1 JSON; --format sarif prints SARIF 2.1.0; with --out it writes the file and prints its path)\n" +
+        "  (--rules reads a separate rules/1 JSON object with optional layerOrder, forbiddenDependencies, disabledRules and thresholds {highFanIn}; --baseline reads baseline/1 and suppresses only matching ruleId + fingerprint)\n" +
+        "  (health prints health/1, a counts-based summary compared with optional health-config budgets maxErrors, maxWarnings and maxNotes; it never invents a universal score; graph embeds the same health summary)\n" +
+        "  (--fail-on sets the lowest reported severity that exits 1: error, warning (default), note, or never; suppressed findings do not count)\n" +
         "  (without --out, scan writes to <root>/<repo folder name>, where <root> is the environment variable CODEATLAS_SNAPSHOTS)\n" +
         "  (--references adds the assemblies in a folder, or one assembly file, to every C# project; repeat it for more. Legacy .NET Framework projects bind against the reference assemblies of their framework when found; CODEATLAS_FRAMEWORK_REFERENCES=off turns that off or names another folder)\n" +
         "  (mcp serves one snapshot directory, or every snapshot in a root directory; without --snapshot it uses CODEATLAS_SNAPSHOT, then CODEATLAS_SNAPSHOTS)\n" +
-        "Exit codes: 0 ok (diff: no difference), 1 not found, error or difference, 2 ambiguous or usage.";
+        "  (graph embeds the insights/1 architecture payload and built-in architecture rule pack findings; --config/--rules/--baseline do not change snapshot IDs; --base adds the blast-radius panel for base to this snapshot)\n" +
+        "Exit codes: 0 ok (diff: no difference; audit: no finding at/above --fail-on), 1 not found, error, difference or audit finding at/above --fail-on, 2 ambiguous, config or usage.";
 
     public const string InProcessOption = "--in-process";
     public const string PreScanOption = "--prescan";
@@ -122,6 +135,14 @@ public static class CliTexts
     public static string OutputNotWritable(string path, string detail) => $"Cannot write '{path}': {detail}";
     public static string SnapshotUnreadable(string path, string detail) =>
         $"Cannot read snapshot '{path}': {(detail.StartsWith(CorePrefix, StringComparison.Ordinal) ? detail[CorePrefix.Length..] : detail)}";
+    public static string InsightConfigInvalid(string code, string message) => $"Invalid analysis config: {code} {message}";
+    public static string HistoryConfigInvalid(string code, string message) => $"Invalid history config: {code} {message}";
+    public const string HistoryConfigRequiresRepo = "'insights' needs --repo <dir> when --history-config is used.";
+    public static string RulesConfigInvalid(string code, string message) => $"Invalid rules config: {code} {message}";
+    public static string BaselineInvalid(string code, string message) => $"Invalid baseline: {code} {message}";
+    public static string HealthConfigInvalid(string code, string message) => $"Invalid health config: {code} {message}";
+    public static string InvalidAuditFormat(string value) => $"Invalid --format '{value}': expected json or sarif.";
+    public static string InvalidAuditFailOn(string value) => $"Invalid --fail-on '{value}': expected error, warning, note or never.";
     public const string DanglingEdgeCode = "scan.dangling-edge-dropped";
     public const string DanglingEdgeMoreCode = "scan.dangling-edge-dropped-more";
     public const string Extractor = "codeatlas-cli";
@@ -139,6 +160,8 @@ public static class CliTexts
     public static string Ambiguous(string text, int count) => $"'{text}' matches {count} symbols. Use one of these IDs:";
     public static string SchemaIssue(string code, string subject, string message) => $"{code} {subject}: {message}";
     public static string DiffNeedsTwoSnapshots(string command) => $"'{command}' needs <snapshotA> and <snapshotB>.";
+    public static string ImpactNeedsTwoSnapshots => "'impact' needs <base> and <head> snapshots.";
+    public static string ImpactInvalidInteger(string option, string value, int min, int max) => $"'{option}' must be a whole number from {min} to {max}, not '{value}'.";
     public static string ScanSummary(int files, int projects, int nodes, int edges, int diagnostics) =>
         $"Scanned {files} files, {projects} projects. Graph: {nodes} nodes, {edges} edges, {diagnostics} diagnostics.";
 }

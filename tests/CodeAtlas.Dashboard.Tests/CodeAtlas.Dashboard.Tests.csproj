@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\CodeAtlas.Dashboard\CodeAtlas.Dashboard.csproj" />
+    <None Include="dashboard_architecture.test.mjs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

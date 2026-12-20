@@ -90,6 +90,47 @@
   .stat { display: flex; justify-content: space-between; font: 11px var(--mono); padding: 2px 0; color: var(--muted); }
   .stat b { color: var(--text); }
 
+  /* ---------- architecture view ---------- */
+  .arch-grid { display: grid; grid-template-columns: 280px 1fr 340px; height: calc(100vh - 57px); }
+  .arch-rail, .arch-details { border-right: 1px solid var(--border); background: var(--panel); overflow: auto; padding: 14px; }
+  .arch-details { border-right: 0; border-left: 1px solid var(--border); }
+  .arch-main { display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+  .arch-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .arch-tab { padding: 5px 12px; border-radius: 6px; color: var(--muted); border: 1px solid transparent; }
+  .arch-tab:hover { background: #222a33; color: var(--text); }
+  .arch-tab.active { background: #1f6feb22; border-color: #1f6feb66; color: var(--accent); }
+  .arch-stage { overflow: auto; padding: 14px; background: radial-gradient(circle at 50% 0%, #111820 0%, #0d1117 60%); }
+  .arch-stage svg { width: 100%; height: 100%; min-height: 360px; display: block; }
+  .arch-module-btn { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 6px 8px; border-radius: 6px; font: 11px var(--mono); margin-bottom: 3px; border: 1px solid transparent; }
+  .arch-module-btn:hover { background: #222a33; }
+  .arch-module-btn.active { background: #1f6feb22; border-color: #1f6feb66; }
+  .arch-module-btn .count { margin-left: auto; color: var(--muted); }
+  .arch-meta { font: 11px var(--mono); color: var(--muted); word-break: break-all; margin: 3px 0; }
+  .arch-deps { font: 11px var(--mono); border-left: 2px solid var(--border); padding: 3px 8px; margin-bottom: 6px; }
+  .arch-deps .evidence { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; }
+  .finding-card { border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin-bottom: 7px; background: #0b0f14; }
+  .finding-card .rule { font: 11px var(--mono); color: var(--accent2); word-break: break-all; }
+  .finding-card p { margin: 4px 0; }
+  .finding-card .remediation { color: var(--muted); font-size: 11px; }
+  .sev-error { color: #ff7b72; }
+  .sev-warning { color: #d29922; }
+  .sev-note { color: #79c0ff; }
+  .arch-empty { color: var(--muted); padding: 20px; }
+  .matrix-wrap { overflow: auto; }
+  table.matrix { border-collapse: collapse; font: 11px var(--mono); }
+  table.matrix th, table.matrix td { border: 1px solid var(--border); padding: 4px 6px; text-align: center; min-width: 34px; }
+  table.matrix th { position: sticky; top: 0; background: var(--panel); color: var(--muted); z-index: 1; }
+  table.matrix th.row { position: sticky; left: 0; text-align: left; background: var(--panel); z-index: 2; }
+  table.matrix td.has { background: #1f6feb33; color: var(--text); }
+  table.matrix td.zero { color: #484f58; }
+  .treemap { position: relative; }
+  .treemap-item { position: absolute; box-sizing: border-box; border: 1px solid #30363d; border-radius: 4px; overflow: hidden; padding: 5px 6px; cursor: pointer; font: 11px var(--mono); background: #161b22; }
+  .treemap-item:hover { border-color: #fff; }
+  .treemap-item.active { outline: 2px solid var(--accent); }
+  .treemap-item .value { color: var(--muted); font-size: 10px; }
+  .cap-note { font: 10px var(--mono); color: var(--accent2); margin-top: 5px; }
+  .link-btn { color: var(--accent); text-decoration: underline; background: none; padding: 0; font: inherit; text-align: left; cursor: pointer; }
+
   /* ---------- zoom / pan ---------- */
   .a-canvas, .c-canvas { position: relative; }
   .a-canvas svg, .c-canvas svg { touch-action: none; cursor: grab; }
@@ -145,6 +186,39 @@ function facetChips(n) {
   const entries = Object.entries(n.facets || {});
   if (!entries.length) return `<div class="muted" style="font-size:11px">no facets</div>`;
   return entries.map(([k, v]) => `<div class="facet"><span class="k">${esc(k)}</span><span>=</span><span>${esc(v)}</span></div>`).join("");
+}
+
+function archFindingKey(f) { return f.ruleId + "\0" + f.fingerprint; }
+
+function evidenceHtml(evidence) {
+  if (!evidence || !evidence.length) return "";
+  return `<div class="arch-evidence">${evidence.map(e => {
+    const where = e.span ? `${esc(e.span.file)}:${esc(e.span.startLine)}` : (e.module ? `module ${esc(e.module)}` : "");
+    const link = e.from || e.to ? `${esc(e.from || "")} ${esc(e.edgeKind || e.kind || "")} ${esc(e.to || "")}` : esc(e.kind || "");
+    return `<div class="mono" style="font-size:10px">${link}${where ? ` · ${where}` : ""}${e.confidence ? ` · ${esc(e.confidence)}` : ""}</div>`;
+  }).join("")}</div>`;
+}
+
+function findingCardHtml(f, ref) {
+  const ruleId = f ? f.ruleId : ref.ruleId;
+  const version = f ? f.ruleVersion : ref.ruleVersion;
+  const severity = f ? f.severity : ref.severity;
+  return `<div class="finding-card sev-${esc(severity)}">
+    <div class="section-title" style="margin:0 0 4px">${esc(ruleId)} <span class="muted">v${esc(version)}</span></div>
+    <div class="mono" style="font-size:10px">${esc(severity)}${f && f.confidence ? ` · ${esc(f.confidence)}` : ""}</div>
+    ${f && f.message ? `<div>${esc(f.message)}</div>` : ""}
+    ${f && f.remediation ? `<div class="muted">${esc(f.remediation)}</div>` : ""}
+    ${f ? evidenceHtml(f.evidence) : ""}
+  </div>`;
+}
+
+function nodeFindingHtml(n) {
+  const arch = DATA.architecture;
+  if (!arch) return "";
+  const links = (arch.nodeFindingLinks || []).filter(l => l.node === n.id);
+  if (!links.length) return "";
+  const byKey = new Map((arch.findings || []).map(f => [archFindingKey(f), f]));
+  return `<div class="section-title">Findings · ${links.length}</div>` + links.map(l => findingCardHtml(byKey.get(archFindingKey(l)), l)).join("");
 }
 
 /* ---------- shared zoom / pan for an SVG viewport ---------- */
@@ -323,6 +397,7 @@ function renderA() {
       <div class="view-switch">
         <button data-view="flow">Flow</button>
         <button data-view="explorer" class="active">Explorer</button>
+        <button data-view="architecture">Architecture</button>
       </div>
       <input id="a-search" placeholder="Search nodes…" value="${esc(A.search)}" style="margin-left:auto;width:240px"/>
     </div>
@@ -340,6 +415,7 @@ function renderA() {
           <div class="span-line">${esc(spanText(sel))}</div>
           <div class="section-title">Facets</div>
           ${facetChips(sel)}
+          ${nodeFindingHtml(sel)}
           <div class="section-title">Outgoing · ${out.length}</div>
           ${edgeList(out, "out")}
           <div class="section-title">Incoming · ${inc.length}</div>
@@ -490,6 +566,7 @@ function renderC() {
       <div class="view-switch">
         <button data-view="flow" class="active">Flow</button>
         <button data-view="explorer">Explorer</button>
+        <button data-view="architecture">Architecture</button>
       </div>
     </div>
     <div class="c-grid">
@@ -503,6 +580,7 @@ function renderC() {
           <div class="detail-id">${esc(info.id)}</div>
           <div class="span-line">${esc(spanText(info))}</div>
           ${facetChips(info)}
+          ${nodeFindingHtml(info)}
           <div class="muted" style="font-size:10px;margin-top:6px">double-click a node to make it the seed</div>
         ` : `<div class="muted" style="font-size:11px">no node selected</div>`}
         <div class="section-title">Trace stats</div>
@@ -546,21 +624,244 @@ function renderC() {
 }
 
 /* ============================================================
-   View switch: Flow is the default, Explorer is one click away.
-   Switching keeps the context: the node you were looking at stays selected.
+   Architecture view: renders the server-built architecture payload.
+   Diagram, matrix and treemap geometry/counts are never computed here.
+   ============================================================ */
+const AR = { sub: "diagram", selected: null };
+const ARCH_SUBVIEWS = ["diagram", "matrix", "treemap", "blast"];
+const ARCH_SUBVIEW_LABELS = { diagram: "Diagram", matrix: "Matrix", treemap: "Treemap", blast: "Blast radius" };
+
+function renderBlastRadius(blast) {
+  if (!blast || !blast.available) {
+    return `<div class="blast"><div class="arch-empty">No base snapshot was supplied. Re-run graph with --base &lt;snapshot&gt; to see the blast radius.</div></div>`;
+  }
+  const summary = blast.summary || {};
+  const flags = blast.flags || {};
+  const groups = blast.groups || {};
+  const changed = blast.changedSymbols || [];
+  const gaps = blast.unresolvedGaps || [];
+  const stat = (label, value) => `<div class="stat"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+  const pct = n => `${(Number(n || 0) / 100).toFixed(1)}%`;
+  const groupList = (title, list) => {
+    const items = list || [];
+    return `<div class="section-title">${esc(title)} · ${items.length}</div>` +
+      (items.length ? items.map(g => `<div class="blast-group"><b>${esc(g.key)}</b> <span class="muted">${esc(g.count)} affected</span>` +
+        (g.items || []).slice(0, 8).map(i => `<div class="blast-item">${esc(i.name)} <span class="muted">depth ${esc(i.depth)} · ${esc(i.confidence)} · ${esc(i.viaEdgeKind)}</span></div>`).join("") +
+        `</div>`).join("") : `<div class="muted" style="font-size:11px">none</div>`);
+  };
+  const changedHtml = changed.length ? changed.slice(0, 50).map(s => `<div class="blast-item"><b>${esc(s.name)}</b> <span class="muted">${esc(s.change)} · ${esc(s.kind)} · ${esc(s.confidence)}${s.module ? " · " + esc(s.module) : ""}</span></div>`).join("") : `<div class="muted" style="font-size:11px">none</div>`;
+  const gapsHtml = gaps.length ? gaps.slice(0, 50).map(g => `<div class="blast-item"><span class="muted">${esc(g.from)} → ${esc(g.to)} (${esc(g.kind)}, ${esc(g.confidence)})</span></div>`).join("") : `<div class="muted" style="font-size:11px">none</div>`;
+  const flagBadges = [
+    ["truncated", flags.truncated || blast.truncated],
+    ["reached depth limit", flags.reachedDepthLimit],
+    ["node cap", flags.truncatedByNodeCap],
+    ["gaps capped", flags.gapsTruncated],
+    ["incomplete facts", flags.incompleteFacts || blast.incompleteFacts],
+  ].filter(([, value]) => value).map(([label]) => `<span class="badge">${esc(label)}</span>`).join(" ");
+  return `<div class="blast">
+    <div class="blast-head"><b>Blast radius</b> <span class="badge">${esc(blast.confidence || "unresolved")}</span> ${flagBadges}</div>
+    <div class="muted" style="font-size:11px">${esc(blast.baseSnapshotId || "")} → ${esc(blast.headSnapshotId || "")} · ${esc(blast.scope || "single-repository")}</div>
+    <div class="blast-stats">
+      ${stat("changed", summary.changedSymbolCount ?? changed.length)}
+      ${stat("affected", summary.affectedSymbolCount ?? 0)}
+      ${stat("files", `${summary.affectedFileCount ?? 0}/${summary.totalFileCount ?? 0} (${pct(summary.affectedFileBasisPoints)})`)}
+      ${stat("modules", summary.affectedModuleCount ?? 0)}
+      ${stat("endpoints", summary.affectedEndpointCount ?? 0)}
+      ${stat("jobs", summary.affectedJobCount ?? 0)}
+      ${stat("tests", summary.affectedTestCount ?? 0)}
+      ${stat("gaps", summary.unresolvedGapCount ?? gaps.length)}
+    </div>
+    <div class="section-title">Changed symbols · ${changed.length}</div>
+    ${changedHtml}
+    <div class="blast-columns">
+      <div>${groupList("Files", groups.files)}${groupList("Modules", groups.modules)}</div>
+      <div>${groupList("Endpoints", groups.endpoints)}${groupList("Jobs", groups.jobs)}${groupList("Tests", groups.tests)}</div>
+    </div>
+    <div class="section-title">Unresolved gaps · ${gaps.length}</div>
+    ${gapsHtml}
+  </div>`;
+}
+
+function archSelectedFromQuery() {
+  const sub = (new URLSearchParams(location.search).get("arch") || "diagram").toLowerCase();
+  return ARCH_SUBVIEWS.includes(sub) ? sub : "diagram";
+}
+
+function renderArchitecture() {
+  const arch = DATA.architecture || {};
+  const modules = arch.modules || [];
+  const deps = arch.dependencies || [];
+  const summary = arch.summary || {};
+  const health = arch.health || {};
+  const healthStatus = health.status || "n/a";
+  const caps = arch.caps || {};
+  const findings = arch.findings || [];
+  const findingByKey = new Map(findings.map(f => [archFindingKey(f), f]));
+  const moduleById = new Map(modules.map(m => [m.id, m]));
+  const moduleName = id => (moduleById.get(id)?.name) || id;
+  if ((!AR.selected || !moduleById.has(AR.selected)) && modules.length) AR.selected = modules[0].id;
+  const activeId = AR.selected;
+  const selected = activeId ? moduleById.get(activeId) : null;
+
+  const capsText = Object.entries(caps)
+    .filter(([, cap]) => cap && cap.truncated)
+    .map(([name, cap]) => `${name} ${cap.shown}/${cap.total}`)
+    .join(" · ");
+
+  const stats = [
+    ["modules", summary.moduleCount ?? modules.length],
+    ["dependencies", summary.dependencyCount ?? deps.length],
+    ["cycles", summary.cycleCount ?? 0],
+    ["findings", summary.reportedFindingCount ?? findings.length],
+    ["suppressed", summary.suppressedFindingCount ?? 0],
+    ["security", summary.securityFindingCount ?? health.risk?.securityFindingCount ?? 0],
+    ["performance", summary.performanceFindingCount ?? health.risk?.performanceFindingCount ?? 0],
+    ["health", healthStatus],
+    ["unmapped nodes", summary.unmappedNodeCount ?? 0],
+  ].map(([label, value]) => `<div class="stat"><span>${esc(label)}</span><b>${esc(value)}</b></div>`).join("");
+
+  const moduleButtons = modules.map(m => `
+    <button class="arch-module-btn${m.id === activeId ? " active" : ""}" data-module="${esc(m.id)}">
+      <span>${esc(m.name)}</span><span class="count">${esc(m.nodeCount)}</span>
+    </button>`).join("") || `<div class="muted" style="font-size:11px">none</div>`;
+
+  const d = arch.diagram || { width: 100, height: 40, nodes: [], edges: [] };
+  let svg = `<svg viewBox="0 0 ${esc(d.width)} ${esc(d.height)}" preserveAspectRatio="xMinYMin meet">
+    <defs><marker id="arrowArch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#58a6ff"/></marker></defs>`;
+  for (const e of d.edges || []) {
+    svg += `<path d="${esc(e.path)}" fill="none" stroke="#58a6ff" stroke-width="1.4" marker-end="url(#arrowArch)" opacity=".8"/>`;
+    svg += `<text x="${esc(e.labelX)}" y="${esc(e.labelY)}" fill="#8b949e" font-size="10" text-anchor="middle" font-family="var(--mono)">${esc(e.edgeCount)}</text>`;
+  }
+  for (const n of d.nodes || []) {
+    const active = n.module === activeId;
+    const tx = Number(n.x) + 11, ty = Number(n.y) + 29;
+    svg += `<g class="arch-module" data-module="${esc(n.module)}" style="cursor:pointer">
+      <rect x="${esc(n.x)}" y="${esc(n.y)}" width="${esc(n.width)}" height="${esc(n.height)}" rx="7" fill="${active ? "#1f6feb33" : "#161b22"}" stroke="${active ? "#fff" : "#58a6ff"}" stroke-width="${active ? 2 : 1.2}"/>
+      <text x="${esc(tx)}" y="${esc(ty)}" fill="#e6edf3" font-size="11" font-family="var(--mono)">${esc(short(moduleName(n.module), 23))}</text>
+    </g>`;
+  }
+  svg += `</svg>`;
+  const diagramHtml = (d.nodes || []).length ? svg : `<div class="arch-empty">No module diagram in this snapshot.</div>`;
+
+  const m = arch.matrix || { columns: [], rows: [] };
+  const matrixHtml = (m.columns || []).length ? `<div class="matrix-wrap"><table class="matrix">
+    <thead><tr><th></th>${m.columns.map(id => `<th><button class="link-btn" data-module="${esc(id)}">${esc(moduleName(id))}</button></th>`).join("")}</tr></thead>
+    <tbody>${m.rows.map(row => {
+      const cells = new Map((row.cells || []).map(cell => [cell.column, cell]));
+      return `<tr><th class="row"><button class="link-btn" data-module="${esc(row.module)}">${esc(moduleName(row.module))}</button></th>${m.columns.map(col => {
+        const cell = cells.get(col);
+        const label = cell ? `${moduleName(row.module)} → ${moduleName(col)}: ${cell.edgeCount}` : "";
+        return `<td class="${cell ? "has" : "zero"}"${label ? ` title="${esc(label)}"` : ""}>${cell ? esc(cell.edgeCount) : ""}</td>`;
+      }).join("")}</tr>`;
+    }).join("")}</tbody></table></div>` : `<div class="arch-empty">No module dependencies in this snapshot.</div>`;
+
+  const t = arch.treemap || { width: 960, height: 520, items: [] };
+  const treemapHtml = (t.items || []).length ? `<div class="treemap" style="width:${esc(t.width)}px;height:${esc(t.height)}px;max-width:100%">${t.items.map(item => {
+    const active = item.module === activeId;
+    return `<button class="treemap-item${active ? " active" : ""}" data-module="${esc(item.module)}" style="left:${esc(item.x)}px;top:${esc(item.y)}px;width:${esc(item.width)}px;height:${esc(item.height)}px">
+      <span>${esc(item.label || moduleName(item.module))}</span>
+      <span class="value">${esc(item.value)}${item.findingCount ? ` · ${esc(item.findingCount)} findings` : ""}</span>
+    </button>`;
+  }).join("")}</div>` : `<div class="arch-empty">No treemap data in this snapshot.</div>`;
+
+  const blastHtml = renderBlastRadius(arch.blastRadius);
+  const stageHtml = AR.sub === "blast" ? blastHtml
+    : !modules.length ? `<div class="arch-empty">No modules in this snapshot.</div>`
+    : AR.sub === "matrix" ? matrixHtml : AR.sub === "treemap" ? treemapHtml : diagramHtml;
+
+  const outDeps = activeId ? deps.filter(dep => dep.from === activeId) : [];
+  const inDeps = activeId ? deps.filter(dep => dep.to === activeId) : [];
+  const depRow = dep => {
+    const otherId = dep.from === activeId ? dep.to : dep.from;
+    const dir = dep.from === activeId ? "→" : "←";
+    const kinds = (dep.edgeKinds || []).map(k => `${esc(k.key)} × ${esc(k.count)}`).join(", ");
+    return `<div class="arch-deps"><button class="link-btn" data-module="${esc(otherId)}">${dir} ${esc(moduleName(otherId))}</button> <span class="muted">${esc(dep.edgeCount)} edges${kinds ? " · " + kinds : ""}</span>${evidenceHtml(dep.evidence)}</div>`;
+  };
+  const moduleFindings = selected ? (selected.findingRefs || []).map(ref => {
+    const full = findingByKey.get(archFindingKey(ref));
+    return full ? findingCardHtml(full, ref) : "";
+  }).join("") : "";
+
+  const detailHtml = selected ? `
+    <div class="section-title">Module</div>
+    <div class="detail-name">${esc(selected.name)}</div>
+    <div class="detail-id">${esc(selected.id)}</div>
+    <div class="arch-meta">layer ${esc(selected.layer)} · basis ${esc(selected.basis)}</div>
+    <div class="arch-meta">${esc(selected.nodeCount)} nodes · ${esc(selected.fileCount)} files</div>
+    <div class="section-title">Roots</div>
+    ${(selected.roots || []).map(root => `<div class="detail-id">${esc(root)}</div>`).join("") || `<div class="muted" style="font-size:11px">none</div>`}
+    <div class="section-title">Outgoing · ${outDeps.length}</div>
+    ${outDeps.map(depRow).join("") || `<div class="muted" style="font-size:11px">none</div>`}
+    <div class="section-title">Incoming · ${inDeps.length}</div>
+    ${inDeps.map(depRow).join("") || `<div class="muted" style="font-size:11px">none</div>`}
+    <div class="section-title">Findings · ${(selected.findingRefs || []).length}</div>
+    ${moduleFindings || `<div class="muted" style="font-size:11px">none</div>`}
+  ` : `<div class="arch-empty">Select a module to see its dependencies and findings.</div>`;
+
+  document.getElementById("app").innerHTML = `
+    <div class="topbar">
+      <div class="brand">Code<span>Atlas</span></div>
+      <span class="badge">architecture view</span>
+      <span class="badge">health ${esc(healthStatus)}</span>
+      <span class="badge">security ${esc(summary.securityFindingCount ?? health.risk?.securityFindingCount ?? 0)} · performance ${esc(summary.performanceFindingCount ?? health.risk?.performanceFindingCount ?? 0)}</span>
+      <span class="badge">${esc(summary.moduleCount ?? modules.length)} modules · ${esc(summary.dependencyCount ?? deps.length)} dependencies · ${esc(summary.cycleCount ?? 0)} cycles</span>
+      <div class="view-switch">
+        <button data-view="flow">Flow</button>
+        <button data-view="explorer">Explorer</button>
+        <button data-view="architecture" class="active">Architecture</button>
+      </div>
+    </div>
+    <div class="arch-grid">
+      <aside class="arch-rail">
+        <div class="section-title">Summary</div>
+        ${stats}
+        ${capsText ? `<div class="cap-note">Capped: ${esc(capsText)}</div>` : ""}
+        <div class="section-title">Modules · ${modules.length}</div>
+        ${moduleButtons}
+      </aside>
+      <main class="arch-main">
+        <div class="arch-tabs">
+          ${ARCH_SUBVIEWS.map(sub => `<button class="arch-tab${AR.sub === sub ? " active" : ""}" data-arch-view="${sub}">${esc(ARCH_SUBVIEW_LABELS[sub] || sub)}</button>`).join("")}
+        </div>
+        <div class="arch-stage">${stageHtml}</div>
+      </main>
+      <aside class="arch-details">${detailHtml}</aside>
+    </div>`;
+
+  const app = document.getElementById("app");
+  app.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+  app.querySelectorAll("[data-arch-view]").forEach(b => b.addEventListener("click", () => {
+    if (!ARCH_SUBVIEWS.includes(b.dataset.archView)) return;
+    AR.sub = b.dataset.archView;
+    history.replaceState(null, "", "?view=architecture&arch=" + AR.sub);
+    renderArchitecture();
+  }));
+  app.querySelectorAll("[data-module]").forEach(el => el.addEventListener("click", () => {
+    if (!moduleById.has(el.dataset.module)) return;
+    AR.selected = el.dataset.module;
+    renderArchitecture();
+  }));
+}
+
+/* ============================================================
+   View switch: Flow is the default, Explorer and Architecture are one click away.
+   Switching keeps the context where a selected node or module exists.
    ============================================================ */
 let view = (new URLSearchParams(location.search).get("view") || "flow").toLowerCase();
-if (view !== "explorer") view = "flow";
+if (view !== "explorer" && view !== "architecture") view = "flow";
+AR.sub = archSelectedFromQuery();
 
 function render() {
-  if (view === "explorer") renderA(); else renderC();
+  if (view === "explorer") renderA();
+  else if (view === "architecture") renderArchitecture();
+  else renderC();
 }
 function setView(next) {
   if (next === view) return;
   if (next === "explorer" && view === "flow") A.selected = C.selected || C.seed;
   if (next === "flow" && view === "explorer") { C.seed = A.selected; C.selected = null; }
   view = next;
-  history.replaceState(null, "", "?view=" + view);
+  history.replaceState(null, "", view === "architecture" ? "?view=architecture&arch=" + AR.sub : "?view=" + view);
   render();
 }
 render();

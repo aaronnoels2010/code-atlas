@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CodeAtlas.Core;
+using CodeAtlas.Insights;
 
 namespace CodeAtlas.Mcp;
 
@@ -132,7 +133,7 @@ public static class McpQueryServer
     }
 
     private static readonly string[] ToolNames = ["list_snapshots", "search_symbols", "get_symbol", "get_callers", "get_callees",
-        "impact_analysis", "get_dependencies", "list_diagnostics", "diff_snapshots",
+        "impact_analysis", "change_impact", "get_dependencies", "list_diagnostics", "diff_snapshots",
         "list_entry_points", "trace_flow", "find_path"];
 
     private static JsonArray ToolDefinitions() =>
@@ -157,6 +158,13 @@ public static class McpQueryServer
             ["symbol"] = Prop("string", McpTexts.SymbolArg), ["direction"] = Prop("string", McpTexts.DirectionArg),
             ["maxDepth"] = Prop("integer", McpTexts.MaxDepthArg), ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
         }, "symbol"),
+        Tool("change_impact", McpTexts.ChangeImpactDescription, new JsonObject
+        {
+            ["baseSnapshot"] = Prop("string", McpTexts.BaseSnapshotArg),
+            ["maxDepth"] = Prop("integer", McpTexts.ChangeImpactMaxDepthArg),
+            ["maxNodes"] = Prop("integer", McpTexts.MaxNodesArg),
+            ["limit"] = Prop("integer", McpTexts.LimitArg), ["offset"] = Prop("integer", McpTexts.OffsetArg),
+        }, "baseSnapshot"),
         Tool("get_dependencies", McpTexts.GetDependenciesDescription, new JsonObject
         {
             ["symbol"] = Prop("string", McpTexts.SymbolArg), ["kind"] = Prop("string", McpTexts.KindArgEdge),
@@ -295,6 +303,40 @@ public static class McpQueryServer
                     .ToList();
                 var dgResult = Page(diagnostics.Skip(dgOffset).Take(dgLimit).Select(DiagnosticJson), diagnostics.Count, dgOffset);
                 return ToolOk(dgResult);
+            case "change_impact":
+                if (Str(args, "baseSnapshot") is not { } baseSnapshot) return ToolError(McpTexts.MissingArgument("baseSnapshot"), null);
+                Graph baseGraph;
+                SnapshotManifest baseManifest;
+                if (catalog.Has(baseSnapshot))
+                {
+                    var (baseLoaded, baseError) = catalog.Get(baseSnapshot);
+                    if (baseLoaded is null) return ToolError(baseError!, null);
+                    baseGraph = baseLoaded.Graph;
+                    baseManifest = baseLoaded.Manifest;
+                }
+                else
+                {
+                    try { (baseGraph, baseManifest) = SnapshotReader.Read(baseSnapshot); }
+                    catch (Exception e) { return ToolError(McpTexts.SnapshotUnavailable(e.Message), null); }
+                }
+                var ciMaxDepth = args["maxDepth"] is JsonValue cmdv && cmdv.TryGetValue<int>(out var cmd) ? Math.Clamp(cmd, 0, 10) : 6;
+                var ciMaxNodes = args["maxNodes"] is JsonValue cmnv && cmnv.TryGetValue<int>(out var cmn) ? Math.Clamp(cmn, 1, 5000) : 500;
+                var (ciLimit, ciOffset) = PageArgs(args);
+                var ciReport = ChangeImpactAnalyzer.Analyze(baseGraph, baseManifest, loaded.Graph, loaded.Manifest,
+                    options: new ChangeImpactOptions(ciMaxDepth, ciMaxNodes));
+                var ciJson = ChangeImpactJson.ToNode(ciReport);
+                var ciAll = (ciJson["affectedSymbols"] as JsonArray ?? new JsonArray()).Select(n => n!.DeepClone()).ToList();
+                var ciPage = ciAll.Skip(ciOffset).Take(ciLimit).ToArray();
+                ciJson["affectedSymbols"] = new JsonArray(ciPage);
+                ciJson["affectedPage"] = new JsonObject
+                {
+                    ["count"] = ciPage.Length,
+                    ["truncated"] = ciOffset + ciPage.Length < ciAll.Count,
+                    ["total"] = ciAll.Count,
+                    ["offset"] = ciOffset,
+                    ["limit"] = ciLimit,
+                };
+                return ToolOk(ciJson);
             case "diff_snapshots":
                 if (Str(args, "otherSnapshot") is not { } otherSnapshot) return ToolError(McpTexts.MissingArgument("otherSnapshot"), null);
                 var ignoreMoves = args["ignoreMoves"] is JsonValue im && im.TryGetValue<bool>(out var ib) && ib;

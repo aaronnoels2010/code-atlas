@@ -1,7 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\CodeAtlas.Core\CodeAtlas.Core.csproj" />
+    <ProjectReference Include="..\CodeAtlas.Insights\CodeAtlas.Insights.csproj" />
+    <ProjectReference Include="..\CodeAtlas.Rules\CodeAtlas.Rules.csproj" />
   </ItemGroup>
 
   <ItemGroup>

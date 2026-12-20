@@ -2,6 +2,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CodeAtlas.Core\CodeAtlas.Core.csproj" />
+    <ProjectReference Include="..\CodeAtlas.Insights\CodeAtlas.Insights.csproj" />
+    <ProjectReference Include="..\CodeAtlas.History\CodeAtlas.History.csproj" />
+    <ProjectReference Include="..\CodeAtlas.Rules\CodeAtlas.Rules.csproj" />
     <ProjectReference Include="..\CodeAtlas.Dashboard\CodeAtlas.Dashboard.csproj" />
     <ProjectReference Include="..\CodeAtlas.Scanner\CodeAtlas.Scanner.csproj" />
     <ProjectReference Include="..\CodeAtlas.Analyzers.CSharp\CodeAtlas.Analyzers.CSharp.csproj" />

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using CodeAtlas.Analyzers.Cobol;
@@ -7,6 +8,9 @@ using CodeAtlas.Analyzers.Jcl;
 using CodeAtlas.Analyzers.Web;
 using CodeAtlas.Core;
 using CodeAtlas.Dashboard;
+using CodeAtlas.History;
+using CodeAtlas.Insights;
+using CodeAtlas.Rules;
 using CodeAtlas.Isolation;
 using CodeAtlas.Linkers;
 using CodeAtlas.Mcp;
@@ -57,7 +61,7 @@ public static class CliApp
             return args.Length == 2 ? WorkerMain(args[1], stdin, stdoutStream, stderr, ct) : UsageError;
 
         var command = args[0];
-        if (command is not ("scan" or "search" or "callers" or "callees" or "diff" or "graph" or "mcp"))
+        if (command is not ("scan" or "search" or "callers" or "callees" or "diff" or "impact" or "insights" or "audit" or "health" or "graph" or "mcp"))
         {
             stderr.WriteLine(CliTexts.UnknownCommand(command));
             stderr.WriteLine(CliTexts.Usage);
@@ -70,11 +74,41 @@ public static class CliApp
             return Diff(a, b, ignoreMoves, stdout, stderr);
         }
 
-        var positionalName = command switch { "scan" => "<repo>", "mcp" => null, "search" => "<text>", "graph" => "<snapshot>", _ => "<symbol>" };
+        if (command == "impact")
+        {
+            if (!TryParseImpact(args[1..], stderr, out var impactArgs)) return UsageError;
+            return Impact(impactArgs!, stdout, stderr);
+        }
+
+        if (command == "insights")
+        {
+            if (!TryParseInsights(args[1..], stderr, out var snapshotDir, out var configPath, out var historyConfigPath, out var repoPath, out var outFile)) return UsageError;
+            return Insights(snapshotDir, configPath, historyConfigPath, repoPath, outFile, stdout, stderr);
+        }
+
+        if (command == "audit")
+        {
+            if (!TryParseAudit(args[1..], stderr, out var auditArgs)) return UsageError;
+            return Audit(auditArgs!, stdout, stderr);
+        }
+
+        if (command == "health")
+        {
+            if (!TryParseHealth(args[1..], stderr, out var healthArgs)) return UsageError;
+            return Health(healthArgs!, stdout, stderr);
+        }
+
+        if (command == "graph")
+        {
+            if (!TryParseGraph(args[1..], stderr, out var graphArgs)) return UsageError;
+            return Graph(graphArgs!, stdout, stderr);
+        }
+
+        var positionalName = command switch { "scan" => "<repo>", "mcp" => null, "search" => "<text>", _ => "<symbol>" };
         var scanOptions = ScanFlags.Default;
         var rest = args[1..];
         if (command == "scan" && !TryParseScanFlags(ref rest, stderr, out scanOptions)) return UsageError;
-        var optionName = command is "scan" or "graph" ? "--out" : "--snapshot";
+        var optionName = command == "scan" ? "--out" : "--snapshot";
         var root = Lookup(environment, SnapshotsRootEnvironmentVariable);
         Func<string?, string?> fallback = command switch
         {
@@ -83,7 +117,7 @@ public static class CliApp
             "scan" => repo => root is not null && repo is not null && RepositoryFolderName(repo) is { } name ? Path.Combine(root, name) : null,
             _ => _ => null,
         };
-        if (!TryParse(rest, command, positionalName, optionName, fallback, stderr, out var positional, out var option, command == "graph" ? "file" : "dir"))
+        if (!TryParse(rest, command, positionalName, optionName, fallback, stderr, out var positional, out var option, "dir"))
             return UsageError;
 
         try
@@ -91,7 +125,6 @@ public static class CliApp
             return command switch
             {
                 "scan" => Scan(positional!, option, ResolvePipeline(pipeline, scanOptions), scanOptions, name => Lookup(environment, name), stdout, stderr, ct),
-                "graph" => Graph(positional!, option, stdout, stderr),
                 "mcp" => await Mcp(option, stdin, stdoutStream, ct),
                 _ => Query(command, positional!, option, stdout, stderr),
             };
@@ -475,9 +508,98 @@ public static class CliApp
         return Ok;
     }
 
-    /// <summary>Writes the self-contained dashboard page for one snapshot. Prints the written path.</summary>
-    private static int Graph(string snapshotDir, string outFile, TextWriter stdout, TextWriter stderr)
+    private static bool TryParseInsights(string[] rest, TextWriter stderr, out string snapshot, out string? config,
+        out string? historyConfig, out string? repo, out string? outFile)
     {
+        const string command = "insights";
+        snapshot = "";
+        config = null;
+        historyConfig = null;
+        repo = null;
+        outFile = null;
+        string? snapshotValue = null;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var arg = rest[i];
+            if (arg is "--config" or "--history-config" or "--repo" or "--out")
+            {
+                if (i + 1 >= rest.Length)
+                {
+                    var valueName = arg switch
+                    {
+                        "--config" or "--history-config" => "<file>",
+                        "--repo" => "<dir>",
+                        _ => "<file>",
+                    };
+                    stderr.WriteLine(CliTexts.MissingArgument(command, $"{arg} {valueName}"));
+                    return false;
+                }
+                var value = rest[++i];
+                switch (arg)
+                {
+                    case "--config":
+                        if (config is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        config = value;
+                        break;
+                    case "--history-config":
+                        if (historyConfig is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        historyConfig = value;
+                        break;
+                    case "--repo":
+                        if (repo is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        repo = value;
+                        break;
+                    case "--out":
+                        if (outFile is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        outFile = value;
+                        break;
+                }
+            }
+            else if (IsOption(arg)) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+            else if (snapshotValue is null) snapshotValue = arg;
+            else { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+        }
+        if (snapshotValue is null) { stderr.WriteLine(CliTexts.MissingArgument(command, "<snapshot>")); return false; }
+        if (historyConfig is not null && repo is null)
+        {
+            stderr.WriteLine(CliTexts.HistoryConfigRequiresRepo);
+            return false;
+        }
+        snapshot = snapshotValue;
+        return true;
+    }
+
+    private static int Insights(string snapshotDir, string? configPath, string? historyConfigPath, string? repoPath,
+        string? outFile, TextWriter stdout, TextWriter stderr)
+    {
+        AnalysisConfig? config = null;
+        if (configPath is not null)
+        {
+            try
+            {
+                config = AnalysisConfig.Load(configPath);
+            }
+            catch (AnalysisConfigException e)
+            {
+                stderr.WriteLine(CliTexts.InsightConfigInvalid(e.Code, e.Message));
+                return UsageError;
+            }
+        }
+
+        HistoryConfig? historyConfig = null;
+        if (historyConfigPath is not null)
+        {
+            try
+            {
+                historyConfig = HistoryConfig.Load(historyConfigPath);
+            }
+            catch (HistoryConfigException e)
+            {
+                stderr.WriteLine(CliTexts.HistoryConfigInvalid(e.Code, e.Message));
+                return UsageError;
+            }
+        }
+
         Graph graph;
         SnapshotManifest manifest;
         try
@@ -490,11 +612,22 @@ public static class CliApp
             return Failure;
         }
 
+        var builder = new InsightBuilder(config);
+        var insight = repoPath is null
+            ? builder.Build(graph, manifest)
+            : builder.Build(graph, manifest, new GitHistoryReader().Read(repoPath, historyConfig ?? HistoryConfig.Empty));
+        var json = InsightJson.Render(insight);
+        if (outFile is null)
+        {
+            stdout.Write(json);
+            return Ok;
+        }
+
         try
         {
             var directory = Path.GetDirectoryName(Path.GetFullPath(outFile));
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            File.WriteAllText(outFile, DashboardHtml.Render(graph, manifest), new UTF8Encoding(false));
+            File.WriteAllText(outFile, json, new UTF8Encoding(false));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -503,6 +636,544 @@ public static class CliApp
         }
 
         stdout.WriteLine(outFile);
+        return Ok;
+    }
+
+    private sealed record AuditArguments(
+        string Snapshot,
+        string? Config,
+        string? Rules,
+        string? Baseline,
+        string Format,
+        string? Out,
+        FindingSeverity? FailOn);
+
+    private sealed record GraphArguments(string Snapshot, string? Config, string? Rules, string? Baseline, string Out, string? BaseSnapshot, string? HealthConfig);
+    private sealed record HealthArguments(string Snapshot, string? Config, string? Rules, string? Baseline, string? HealthConfig, string? Out);
+
+    private sealed record ImpactArguments(string BaseSnapshot, string HeadSnapshot, string? Config, int MaxDepth, int MaxNodes, int MaxGaps, string? Out);
+
+    private static bool TryParseImpact(string[] rest, TextWriter stderr, out ImpactArguments? arguments)
+    {
+        const string command = "impact";
+        arguments = null;
+        string? baseSnapshot = null, headSnapshot = null, config = null, outFile = null;
+        var maxDepth = ChangeImpactOptions.DefaultMaxDepth;
+        var maxNodes = ChangeImpactOptions.DefaultMaxNodes;
+        var maxGaps = ChangeImpactOptions.DefaultMaxGaps;
+        var seenDepth = false;
+        var seenNodes = false;
+        var seenGaps = false;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var arg = rest[i];
+            if (arg is "--config" or "--max-depth" or "--max-nodes" or "--max-gaps" or "--out")
+            {
+                if (i + 1 >= rest.Length)
+                {
+                    stderr.WriteLine(CliTexts.MissingArgument(command, $"{arg} <value>"));
+                    return false;
+                }
+                var value = rest[++i];
+                switch (arg)
+                {
+                    case "--config":
+                        if (config is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        config = value;
+                        break;
+                    case "--out":
+                        if (outFile is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        outFile = value;
+                        break;
+                    case "--max-depth":
+                        if (seenDepth) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        if (!TryParseBounded(value, 0, ChangeImpactOptions.MaxDepthLimit, out maxDepth)) { stderr.WriteLine(CliTexts.ImpactInvalidInteger(arg, value, 0, ChangeImpactOptions.MaxDepthLimit)); return false; }
+                        seenDepth = true;
+                        break;
+                    case "--max-nodes":
+                        if (seenNodes) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        if (!TryParseBounded(value, 1, ChangeImpactOptions.MaxNodesLimit, out maxNodes)) { stderr.WriteLine(CliTexts.ImpactInvalidInteger(arg, value, 1, ChangeImpactOptions.MaxNodesLimit)); return false; }
+                        seenNodes = true;
+                        break;
+                    case "--max-gaps":
+                        if (seenGaps) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        if (!TryParseBounded(value, 0, ChangeImpactOptions.MaxGapsLimit, out maxGaps)) { stderr.WriteLine(CliTexts.ImpactInvalidInteger(arg, value, 0, ChangeImpactOptions.MaxGapsLimit)); return false; }
+                        seenGaps = true;
+                        break;
+                }
+            }
+            else if (IsOption(arg)) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+            else if (baseSnapshot is null) baseSnapshot = arg;
+            else if (headSnapshot is null) headSnapshot = arg;
+            else { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+        }
+        if (baseSnapshot is null || headSnapshot is null) { stderr.WriteLine(CliTexts.ImpactNeedsTwoSnapshots); return false; }
+        arguments = new ImpactArguments(baseSnapshot, headSnapshot, config, maxDepth, maxNodes, maxGaps, outFile);
+        return true;
+    }
+
+    private static bool TryParseBounded(string value, int min, int max, out int number) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number >= min && number <= max;
+
+    private static int Impact(ImpactArguments args, TextWriter stdout, TextWriter stderr)
+    {
+        AnalysisConfig? analysis = null;
+        if (args.Config is not null)
+        {
+            try { analysis = AnalysisConfig.Load(args.Config); }
+            catch (AnalysisConfigException e)
+            {
+                stderr.WriteLine(CliTexts.InsightConfigInvalid(e.Code, e.Message));
+                return UsageError;
+            }
+        }
+
+        Graph baseGraph, headGraph;
+        SnapshotManifest baseManifest, headManifest;
+        try
+        {
+            (baseGraph, baseManifest) = SnapshotReader.Read(args.BaseSnapshot);
+            (headGraph, headManifest) = SnapshotReader.Read(args.HeadSnapshot);
+        }
+        catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+        {
+            var path = e.Message.Contains(args.HeadSnapshot, StringComparison.Ordinal) ? args.HeadSnapshot : args.BaseSnapshot;
+            stderr.WriteLine(CliTexts.SnapshotUnreadable(path, e.Message));
+            return Failure;
+        }
+
+        var baseInsight = new InsightBuilder(analysis).Build(baseGraph, baseManifest);
+        var headInsight = new InsightBuilder(analysis).Build(headGraph, headManifest);
+        var options = new ChangeImpactOptions(args.MaxDepth, args.MaxNodes, args.MaxGaps);
+        var report = ChangeImpactAnalyzer.Analyze(baseGraph, baseManifest, headGraph, headManifest, headInsight, baseInsight, options);
+        var json = ChangeImpactJson.Render(report);
+        if (args.Out is null)
+        {
+            stdout.Write(json);
+            return Ok;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(args.Out));
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(args.Out, json, new UTF8Encoding(false));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.WriteLine(CliTexts.OutputNotWritable(args.Out, e.Message));
+            return Failure;
+        }
+        stdout.WriteLine(args.Out);
+        return Ok;
+    }
+
+    private static bool TryParseAudit(string[] rest, TextWriter stderr, out AuditArguments? arguments)
+    {
+        const string command = "audit";
+        arguments = null;
+        string? snapshot = null, config = null, rules = null, baseline = null, format = null, outFile = null, failOn = null;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var arg = rest[i];
+            if (arg is "--config" or "--rules" or "--baseline" or "--format" or "--out" or "--fail-on")
+            {
+                if (i + 1 >= rest.Length)
+                {
+                    var valueName = arg switch
+                    {
+                        "--format" => "<json|sarif>",
+                        "--fail-on" => "<error|warning|note|never>",
+                        _ => "<file>",
+                    };
+                    stderr.WriteLine(CliTexts.MissingArgument(command, $"{arg} {valueName}"));
+                    return false;
+                }
+                var value = rest[++i];
+                switch (arg)
+                {
+                    case "--config":
+                        if (config is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        config = value;
+                        break;
+                    case "--rules":
+                        if (rules is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        rules = value;
+                        break;
+                    case "--baseline":
+                        if (baseline is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        baseline = value;
+                        break;
+                    case "--format":
+                        if (format is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        format = value;
+                        break;
+                    case "--out":
+                        if (outFile is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        outFile = value;
+                        break;
+                    case "--fail-on":
+                        if (failOn is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        failOn = value;
+                        break;
+                }
+            }
+            else if (IsOption(arg)) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+            else if (snapshot is null) snapshot = arg;
+            else { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+        }
+        if (snapshot is null) { stderr.WriteLine(CliTexts.MissingArgument(command, "<snapshot>")); return false; }
+        format ??= "json";
+        if (format is not ("json" or "sarif"))
+        {
+            stderr.WriteLine(CliTexts.InvalidAuditFormat(format));
+            return false;
+        }
+        failOn ??= "warning";
+        FindingSeverity? threshold;
+        if (failOn == "never") threshold = null;
+        else if (failOn == "note") threshold = FindingSeverity.Note;
+        else if (failOn == "warning") threshold = FindingSeverity.Warning;
+        else if (failOn == "error") threshold = FindingSeverity.Error;
+        else
+        {
+            stderr.WriteLine(CliTexts.InvalidAuditFailOn(failOn));
+            return false;
+        }
+        arguments = new AuditArguments(snapshot, config, rules, baseline, format, outFile, threshold);
+        return true;
+    }
+
+    private static int Audit(AuditArguments args, TextWriter stdout, TextWriter stderr)
+    {
+        AnalysisConfig? analysis = null;
+        if (args.Config is not null)
+        {
+            try
+            {
+                analysis = AnalysisConfig.Load(args.Config);
+            }
+            catch (AnalysisConfigException e)
+            {
+                stderr.WriteLine(CliTexts.InsightConfigInvalid(e.Code, e.Message));
+                return UsageError;
+            }
+        }
+
+        RulesConfig rules;
+        try
+        {
+            rules = args.Rules is null ? RulesConfig.Empty : RulesConfig.Load(args.Rules);
+        }
+        catch (RulesConfigException e)
+        {
+            stderr.WriteLine(CliTexts.RulesConfigInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+
+        Baseline baseline;
+        try
+        {
+            baseline = args.Baseline is null ? Baseline.Empty : Baseline.Load(args.Baseline);
+        }
+        catch (BaselineException e)
+        {
+            stderr.WriteLine(CliTexts.BaselineInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+
+        Graph graph;
+        SnapshotManifest manifest;
+        try
+        {
+            (graph, manifest) = SnapshotReader.Read(args.Snapshot);
+        }
+        catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(CliTexts.SnapshotUnreadable(args.Snapshot, e.Message));
+            return Failure;
+        }
+
+        var insight = new InsightBuilder(analysis).Build(graph, manifest);
+        var result = new RuleEngine().Analyze(insight, rules, baseline);
+        var output = args.Format == "sarif" ? result.ToSarif() : result.ToJson();
+        if (args.Out is null)
+        {
+            stdout.Write(output);
+        }
+        else
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(Path.GetFullPath(args.Out));
+                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                File.WriteAllText(args.Out, output, new UTF8Encoding(false));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                stderr.WriteLine(CliTexts.OutputNotWritable(args.Out, e.Message));
+                return Failure;
+            }
+            stdout.WriteLine(args.Out);
+        }
+
+        if (args.FailOn is { } threshold && result.Findings.Any(f => f.Severity >= threshold)) return Failure;
+        return Ok;
+    }
+
+    private static bool TryParseHealth(string[] rest, TextWriter stderr, out HealthArguments? arguments)
+    {
+        const string command = "health";
+        arguments = null;
+        string? snapshot = null, config = null, rules = null, baseline = null, healthConfig = null, outFile = null;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var arg = rest[i];
+            if (arg is "--config" or "--rules" or "--baseline" or "--health-config" or "--out")
+            {
+                if (i + 1 >= rest.Length)
+                {
+                    stderr.WriteLine(CliTexts.MissingArgument(command, $"{arg} <file>"));
+                    return false;
+                }
+                var value = rest[++i];
+                switch (arg)
+                {
+                    case "--config":
+                        if (config is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        config = value;
+                        break;
+                    case "--rules":
+                        if (rules is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        rules = value;
+                        break;
+                    case "--baseline":
+                        if (baseline is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        baseline = value;
+                        break;
+                    case "--health-config":
+                        if (healthConfig is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        healthConfig = value;
+                        break;
+                    case "--out":
+                        if (outFile is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        outFile = value;
+                        break;
+                }
+            }
+            else if (IsOption(arg)) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+            else if (snapshot is null) snapshot = arg;
+            else { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+        }
+        if (snapshot is null) { stderr.WriteLine(CliTexts.MissingArgument(command, "<snapshot>")); return false; }
+        arguments = new HealthArguments(snapshot, config, rules, baseline, healthConfig, outFile);
+        return true;
+    }
+
+    private static int Health(HealthArguments args, TextWriter stdout, TextWriter stderr)
+    {
+        AnalysisConfig? analysis = null;
+        if (args.Config is not null)
+        {
+            try { analysis = AnalysisConfig.Load(args.Config); }
+            catch (AnalysisConfigException e)
+            {
+                stderr.WriteLine(CliTexts.InsightConfigInvalid(e.Code, e.Message));
+                return UsageError;
+            }
+        }
+        RulesConfig rules;
+        try { rules = args.Rules is null ? RulesConfig.Empty : RulesConfig.Load(args.Rules); }
+        catch (RulesConfigException e)
+        {
+            stderr.WriteLine(CliTexts.RulesConfigInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+        Baseline baseline;
+        try { baseline = args.Baseline is null ? Baseline.Empty : Baseline.Load(args.Baseline); }
+        catch (BaselineException e)
+        {
+            stderr.WriteLine(CliTexts.BaselineInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+        HealthConfig healthConfig;
+        try { healthConfig = args.HealthConfig is null ? HealthConfig.Empty : HealthConfig.Load(args.HealthConfig); }
+        catch (HealthConfigException e)
+        {
+            stderr.WriteLine(CliTexts.HealthConfigInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+        Graph graph;
+        SnapshotManifest manifest;
+        try { (graph, manifest) = SnapshotReader.Read(args.Snapshot); }
+        catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(CliTexts.SnapshotUnreadable(args.Snapshot, e.Message));
+            return Failure;
+        }
+        var insight = new InsightBuilder(analysis).Build(graph, manifest);
+        var audit = new RuleEngine().Analyze(insight, rules, baseline);
+        var health = HealthEvaluator.Evaluate(audit, healthConfig);
+        var json = health.ToJson();
+        if (args.Out is null)
+        {
+            stdout.Write(json);
+            return Ok;
+        }
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(args.Out));
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(args.Out, json, new UTF8Encoding(false));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.WriteLine(CliTexts.OutputNotWritable(args.Out, e.Message));
+            return Failure;
+        }
+        stdout.WriteLine(args.Out);
+        return Ok;
+    }
+
+    private static bool TryParseGraph(string[] rest, TextWriter stderr, out GraphArguments? arguments)
+    {
+        const string command = "graph";
+        arguments = null;
+        string? snapshot = null, config = null, rules = null, baseline = null, outFile = null, baseSnapshot = null, healthConfig = null;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var arg = rest[i];
+            if (arg is "--config" or "--rules" or "--baseline" or "--out" or "--base" or "--health-config")
+            {
+                if (i + 1 >= rest.Length)
+                {
+                    stderr.WriteLine(CliTexts.MissingArgument(command, $"{arg} <file>"));
+                    return false;
+                }
+
+                var value = rest[++i];
+                switch (arg)
+                {
+                    case "--config":
+                        if (config is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        config = value;
+                        break;
+                    case "--rules":
+                        if (rules is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        rules = value;
+                        break;
+                    case "--baseline":
+                        if (baseline is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        baseline = value;
+                        break;
+                    case "--base":
+                        if (baseSnapshot is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        baseSnapshot = value;
+                        break;
+                    case "--health-config":
+                        if (healthConfig is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        healthConfig = value;
+                        break;
+                    default:
+                        if (outFile is not null) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+                        outFile = value;
+                        break;
+                }
+            }
+            else if (IsOption(arg)) { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+            else if (snapshot is null) snapshot = arg;
+            else { stderr.WriteLine(CliTexts.UnknownOption(command, arg)); return false; }
+        }
+
+        if (snapshot is null) { stderr.WriteLine(CliTexts.MissingArgument(command, "<snapshot>")); return false; }
+        if (outFile is null) { stderr.WriteLine(CliTexts.MissingArgument(command, "--out <file>")); return false; }
+        arguments = new GraphArguments(snapshot, config, rules, baseline, outFile, baseSnapshot, healthConfig);
+        return true;
+    }
+
+    /// <summary>Writes the self-contained dashboard page for one snapshot. Prints the written path.</summary>
+    private static int Graph(GraphArguments args, TextWriter stdout, TextWriter stderr)
+    {
+        AnalysisConfig? analysis = null;
+        if (args.Config is not null)
+        {
+            try { analysis = AnalysisConfig.Load(args.Config); }
+            catch (AnalysisConfigException e)
+            {
+                stderr.WriteLine(CliTexts.InsightConfigInvalid(e.Code, e.Message));
+                return UsageError;
+            }
+        }
+
+        RulesConfig rules;
+        try { rules = args.Rules is null ? RulesConfig.Empty : RulesConfig.Load(args.Rules); }
+        catch (RulesConfigException e)
+        {
+            stderr.WriteLine(CliTexts.RulesConfigInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+
+        Baseline baseline;
+        try { baseline = args.Baseline is null ? Baseline.Empty : Baseline.Load(args.Baseline); }
+        catch (BaselineException e)
+        {
+            stderr.WriteLine(CliTexts.BaselineInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+
+        HealthConfig healthConfig;
+        try { healthConfig = args.HealthConfig is null ? HealthConfig.Empty : HealthConfig.Load(args.HealthConfig); }
+        catch (HealthConfigException e)
+        {
+            stderr.WriteLine(CliTexts.HealthConfigInvalid(e.Code, e.Message));
+            return UsageError;
+        }
+
+        Graph graph;
+        SnapshotManifest manifest;
+        try
+        {
+            (graph, manifest) = SnapshotReader.Read(args.Snapshot);
+        }
+        catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(CliTexts.SnapshotUnreadable(args.Snapshot, e.Message));
+            return Failure;
+        }
+
+        var insight = new InsightBuilder(analysis).Build(graph, manifest);
+        var audit = new RuleEngine().Analyze(insight, rules, baseline);
+        var health = HealthEvaluator.Evaluate(audit, healthConfig);
+        ChangeImpactReport? impact = null;
+        if (args.BaseSnapshot is not null)
+        {
+            Graph baseGraph;
+            SnapshotManifest baseManifest;
+            try
+            {
+                (baseGraph, baseManifest) = SnapshotReader.Read(args.BaseSnapshot);
+            }
+            catch (Exception e) when (e is SnapshotCorruptException or IOException or UnauthorizedAccessException)
+            {
+                stderr.WriteLine(CliTexts.SnapshotUnreadable(args.BaseSnapshot, e.Message));
+                return Failure;
+            }
+            var baseInsight = new InsightBuilder(analysis).Build(baseGraph, baseManifest);
+            impact = ChangeImpactAnalyzer.Analyze(baseGraph, baseManifest, graph, manifest, insight, baseInsight);
+        }
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(args.Out));
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(args.Out, DashboardHtml.Render(graph, manifest, insight, audit, impact, health), new UTF8Encoding(false));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.WriteLine(CliTexts.OutputNotWritable(args.Out, e.Message));
+            return Failure;
+        }
+
+        stdout.WriteLine(args.Out);
         return Ok;
     }
 

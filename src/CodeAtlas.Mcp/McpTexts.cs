@@ -19,6 +19,7 @@ public static class McpTexts
     public const string ImpactAnalysisDescription = "Lists the transitive blast radius of a symbol over calls edges, breadth-first by depth then symbol ID. Direction callers (default) or callees. Use maxDepth, limit and offset to page.";
     public const string GetDependenciesDescription = "Lists transitive dependencies of a symbol over one edge kind (default depends_on), breadth-first by depth then symbol ID. Direction outgoing (default) or incoming. Use maxDepth, limit and offset to page.";
     public const string ListDiagnosticsDescription = "Lists snapshot diagnostics, optionally filtered by exact code, ordered by code, span and message. Use limit and offset to page.";
+    public const string ChangeImpactDescription = "Compares the selected snapshot (head) with a base snapshot, given by name or directory path, and returns a change-impact/1 report: changed symbols, reverse impact grouped by file, module, endpoint, job and test, unresolved gaps, confidence and truncation flags. Single-repository only. affectedSymbols is paged; summary totals are complete. Use maxDepth, maxNodes, limit and offset.";
     public const string DiffSnapshotsDescription = "Compares the selected snapshot (before) with another snapshot (after), given by name or by directory path. Returns per-category counts and one paged combined items list. ignoreMoves drops moved entries.";
     public const string ListEntryPointsDescription = "Lists the entry points of the snapshot: HTTP and UI route endpoints (including WebForms pages), ASP.NET HTTP handler methods (ProcessRequest), JCL jobs, COBOL programs and frontend root components, ordered by ID. Use limit and offset to page.";
     public const string TraceFlowDescription = "Traces a flow from a seed symbol (for example an endpoint), breadth-first over exposes (incoming at an endpoint), contains, calls, references, depends_on and consumes edges. Returns ordered steps with depths, the unresolved edges and external leaves as gaps, and cap flags. Use maxDepth, maxSteps, limit and offset.";
@@ -35,6 +36,9 @@ public static class McpTexts
     public const string DependenciesDirectionArg = "Direction: outgoing or incoming. Default outgoing.";
     public const string MaxDepthArg = "Maximum traversal depth, 1 to 10. Default 3.";
     public const string CodeArg = "Optional exact diagnostic code filter.";
+    public const string BaseSnapshotArg = "Name of the base snapshot from list_snapshots, or the directory path of a snapshot on this machine. The selected snapshot is the head.";
+    public const string ChangeImpactMaxDepthArg = "Maximum reverse-impact depth, 0 to 10. Default 6.";
+    public const string MaxNodesArg = "Maximum affected symbols to collect, 1 to 5000. Default 500.";
     public const string OtherSnapshotArg = "Name of a second snapshot from list_snapshots, or the directory path of a snapshot on this machine.";
     public const string SnapshotArg = "Snapshot name from list_snapshots. Optional when the server serves one snapshot.";
     public const string IgnoreMovesArg = "When true, excludes moved nodes and moved edges from counts and items. Default false.";

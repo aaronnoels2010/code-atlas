@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using CodeAtlas.Core;
+using CodeAtlas.Insights;
+using CodeAtlas.Rules;
 
 namespace CodeAtlas.Dashboard;
 
@@ -11,11 +13,26 @@ public static class DashboardData
     /// <summary>Id of the script element that holds the payload in the page.</summary>
     public const string ElementId = "snapshot-data";
 
+    public const int MaxArchitectureModules = 200;
+    public const int MaxArchitectureDependencies = 500;
+    public const int MaxArchitectureCycles = 50;
+    public const int MaxArchitectureDiagnostics = 50;
+    public const int MaxArchitectureFindings = 100;
+
     public static string ToJson(Graph graph, SnapshotManifest manifest)
+    {
+        var insight = new InsightBuilder().Build(graph, manifest);
+        var audit = new RuleEngine().Analyze(insight);
+        return ToJson(graph, manifest, insight, audit);
+    }
+
+    public static string ToJson(Graph graph, SnapshotManifest manifest, InsightSnapshot insight, AuditResult audit,
+        ChangeImpactReport? impact = null, HealthSummary? health = null)
     {
         using var buffer = new MemoryStream();
         using (var w = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false }))
         {
+            var moduleByNode = insight.Assignments.ToDictionary(a => a.NodeId, a => a.ModuleId, StringComparer.Ordinal);
             w.WriteStartObject();
             w.WriteString("snapshotId", manifest.Id.Value);
             w.WriteString("schema", manifest.Schema);
@@ -33,6 +50,7 @@ public static class DashboardData
                 w.WriteString("name", n.Name);
                 Span(w, n.Span);
                 w.WriteString("extractor", n.Extractor);
+                if (moduleByNode.TryGetValue(n.Id, out var module)) w.WriteString("module", module);
                 Facets(w, n.Facets);
                 w.WriteEndObject();
             }
@@ -67,6 +85,8 @@ public static class DashboardData
             foreach (var n in FlowQueries.EntryPoints(new InMemoryGraphQuery(graph))) w.WriteStringValue(n.Id);
             w.WriteEndArray();
 
+            w.WritePropertyName("architecture");
+            ArchitectureData.Write(w, insight, audit, impact, health);
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.ToArray());

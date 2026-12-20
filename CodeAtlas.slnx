@@ -7,6 +7,9 @@
     <Project Path="src/CodeAtlas.Analyzers.Frontend/CodeAtlas.Analyzers.Frontend.csproj" />
     <Project Path="src/CodeAtlas.Cli/CodeAtlas.Cli.csproj" />
     <Project Path="src/CodeAtlas.Core/CodeAtlas.Core.csproj" />
+    <Project Path="src/CodeAtlas.Insights/CodeAtlas.Insights.csproj" />
+    <Project Path="src/CodeAtlas.History/CodeAtlas.History.csproj" />
+    <Project Path="src/CodeAtlas.Rules/CodeAtlas.Rules.csproj" />
     <Project Path="src/CodeAtlas.Dashboard/CodeAtlas.Dashboard.csproj" />
     <Project Path="src/CodeAtlas.Isolation/CodeAtlas.Isolation.csproj" />
     <Project Path="src/CodeAtlas.Linkers/CodeAtlas.Linkers.csproj" />
@@ -20,6 +23,9 @@
     <Project Path="tests/CodeAtlas.Analyzers.Jcl.Tests/CodeAtlas.Analyzers.Jcl.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Analyzers.Frontend.Tests/CodeAtlas.Analyzers.Frontend.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Cli.Tests/CodeAtlas.Cli.Tests.csproj" />
+    <Project Path="tests/CodeAtlas.Insights.Tests/CodeAtlas.Insights.Tests.csproj" />
+    <Project Path="tests/CodeAtlas.History.Tests/CodeAtlas.History.Tests.csproj" />
+    <Project Path="tests/CodeAtlas.Rules.Tests/CodeAtlas.Rules.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Core.Tests/CodeAtlas.Core.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Dashboard.Tests/CodeAtlas.Dashboard.Tests.csproj" />
     <Project Path="tests/CodeAtlas.Isolation.TestWorker/CodeAtlas.Isolation.TestWorker.csproj" />

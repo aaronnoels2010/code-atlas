@@ -5,7 +5,10 @@ What this repo is: CodeAtlas, a .NET 10 tool that maps a code base across langua
 | Module | Owns | Entry point | Page |
 | --- | --- | --- | --- |
 | CodeAtlas.Core | graph model, snapshot, validation | `src/CodeAtlas.Core/Analysis.cs:28` | `workspace.md` |
-| CodeAtlas.Dashboard | self-contained snapshot dashboard page | `src/CodeAtlas.Dashboard/DashboardHtml.cs:14` | `workspace.md` |
+| CodeAtlas.Dashboard | self-contained snapshot dashboard page, architecture views, blast radius and health/risk summary | `src/CodeAtlas.Dashboard/DashboardHtml.cs:14` | `workspace.md` |
+| CodeAtlas.Insights | deterministic insights/1 architecture model, debt metrics, risk facts and change-impact/1 reports | `src/CodeAtlas.Insights/InsightBuilder.cs:1`, `src/CodeAtlas.Insights/ChangeImpact.cs:1` | `workspace.md` |
+| CodeAtlas.Rules | structure, debt, security and performance rules, requires-facts backlog, health/1 summary, audit/1, baseline and SARIF | `src/CodeAtlas.Rules/RuleEngine.cs:1`, `src/CodeAtlas.Rules/Health.cs:1` | `workspace.md`, `risk-rules.md` |
+| CodeAtlas.History | bounded local Git history, churn, ownership and digest | `src/CodeAtlas.History/GitHistoryReader.cs:1` | `workspace.md` |
 | CodeAtlas.Scanner | repo walk, `.codeatlas.json` | `src/CodeAtlas.Scanner/RepositoryScanner.cs:24` | `workspace.md` |
 | CodeAtlas.Analyzers.CSharp | Roslyn and WebForms analysis | `src/CodeAtlas.Analyzers.CSharp/CSharpAnalyzer.cs:18` | `workspace.md` |
 | CodeAtlas.Analyzers.Web | JavaScript HTTP call-site stub | `src/CodeAtlas.Analyzers.Web/JsHttpAnalyzer.cs:9` | `workspace.md` |
@@ -42,6 +45,7 @@ Details and open questions: `decisions.md`.
 | `ai-harness-install.md` | install the MCP server in an AI harness |
 | `adding-languages.md` | add a language analyzer or change one language |
 | `scan-roots-and-links.md` | extra scan roots, directory links, UNC, `--prescan` report |
+| `risk-rules.md` | security/performance rules, requires-facts backlog and health/1 budgets |
 
 ## Not here
 
